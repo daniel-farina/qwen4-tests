@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>qwen4-tests — a directory of demos</title>
+<meta name="description" content="Browser demos built autonomously by Qwen4 via Claude Code. Each entry is one experiment: the prompt, the process, the result." />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    min-height: 100vh;
+    background: #10151a;
+    color: #e9edee;
+    font-family: "Avenir Next", "Segoe UI", system-ui, sans-serif;
+    display: flex; flex-direction: column; align-items: center;
+    padding: 56px 20px 40px;
+  }
+  header { text-align: center; margin-bottom: 44px; }
+  h1 { font-size: clamp(26px, 4vw, 40px); font-weight: 650; letter-spacing: -0.01em; }
+  header p {
+    margin-top: 10px; font-size: 15px; line-height: 1.6; opacity: 0.75; max-width: 62ch;
+  }
+  .demos { width: min(680px, 100%); display: flex; flex-direction: column; gap: 14px; }
+  .demo {
+    display: block; text-decoration: none; color: inherit;
+    background: rgba(255,255,255,0.045);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px; padding: 20px 22px;
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+  .demo:hover { background: rgba(127,176,168,0.14); border-color: rgba(127,176,168,0.45); }
+  .demo .num {
+    font-size: 11.5px; letter-spacing: 2px; text-transform: uppercase; opacity: 0.55;
+  }
+  .demo h2 { font-size: 20px; font-weight: 620; margin: 6px 0 8px; }
+  .demo p { font-size: 13.5px; line-height: 1.6; opacity: 0.8; }
+  .tags { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .tag {
+    font-size: 11px; letter-spacing: 0.6px; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.16); opacity: 0.75;
+  }
+  .tag.hot { border-color: rgba(127,176,168,0.5); color: #a8ccc6; opacity: 1; }
+  footer {
+    margin-top: 48px; font-size: 12px; opacity: 0.5; text-align: center; line-height: 1.7;
+    max-width: 70ch;
+  }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>qwen4-tests</h1>
+    <p>A directory of browser demos built autonomously by the Qwen4 model driving Claude Code.
+       Each entry is one experiment — the prompt it was given, the loop it ran, and what shipped.</p>
+  </header>
+
+  <div class="demos">
+    <a class="demo" href="island/index.html">
+      <span class="num">Demo 001</span>
+      <h2>ISLA — a procedural island that grows in your browser</h2>
+      <p>Born in an earlier Qwen4 session, then rebuilt by a 4-hour autonomous realism loop
+         (20 iterations: IBL, water depth cueing, swell, foliage, contact shadows, dusk) and
+         wrapped as an interactive landing page with hotspots, view chips and walk mode.</p>
+      <div class="tags">
+        <span class="tag hot">live demo</span>
+        <span class="tag">three.js r160</span>
+        <span class="tag">single file</span>
+        <span class="tag">procedural</span>
+        <span class="tag">interactive</span>
+      </div>
+    </a>
+  </div>
+
+  <footer>
+    Experiments archive — prompts, process and results documented in the
+    <a href="https://github.com/daniel-farina/qwen4-tests">README</a>.<br>
+    Qwen4-35B · Claude Code harness · textures CC0 from Poly Haven
+  </footer>
+</body>
+</html>
