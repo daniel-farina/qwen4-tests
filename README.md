@@ -57,6 +57,9 @@ object*, using online research for techniques.
   wake / billowing sail, lighthouse gallery railing and door.
 - **Dusk mode:** sea dims and warms with the sky, beams and fireflies come out, grass keeps a
   faint self-glow instead of going black.
+- **Final pass:** animated caustics on the shallow sea floor, swell-matched water normals so
+  glitter and shading follow the visible waves, and the boat hull re-proportioned with a flared
+  side and a true waterline.
 
 ### Bugs the loop found (pre-existing, not introduced by it)
 
@@ -135,6 +138,9 @@ Useful URL params: `?seed=<n>`, `?sunset=1`, `?park=1` (freeze the boat for scre
 
 - Scene code: three.js r160 (MIT). Original island by Qwen4 (session A, earlier autonomous
   loop); realism pass and landing page by Qwen4 (session B, this test) via Claude Code.
+- Inference: session B's final pass ran with **Looped Depth T=2** enabled — recurrent middle
+  layers L12..27 (56 layers), a new runtime option on the Qwen4 model (oMLX / MLX), measured
+  at +18.3 pp on LiveCodeBench. Session A and the earlier loop ran at T=1.
 - Textures: [Poly Haven](https://polyhaven.com) CC0 (leafy_grass, palm_tree_bark,
   forest_leaves_02, thatch_roof_angled, coast_sand, aerial_rocks, brown_planks, damp_sand).
 - Techniques informed by the three.js manual, Poly Haven asset docs, and public water /

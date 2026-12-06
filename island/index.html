@@ -911,6 +911,14 @@ float csFbm( vec2 p ) {
          float wet = smoothstep( 1.5, 0.1, vWPos.y );
          diffuseColor.rgb *= 1.0 - wet * 0.30;
          diffuseColor.rgb += smoothstep( 0.2, 0.0, abs( vWPos.y - 0.32 ) ) * 0.12 * csNoise( vWPos.xz * 2.0 );
+         // animated caustics on the shallow sea floor, seen through the water:
+         // ridged net from two counter-drifting fbm fields
+         float dep = max( -vWPos.y, 0.0 );
+         float causMask = vWeights.w * smoothstep( 4.0, 0.6, dep );
+         float c1 = csFbm( vWPos.xz * 0.55 + vec2( uCloudT * 0.22, uCloudT * 0.17 ) );
+         float c2 = csFbm( vWPos.xz * 0.8 - vec2( uCloudT * 0.15, uCloudT * 0.26 ) + 7.3 );
+         float caus = pow( clamp( 1.0 - abs( c1 - c2 ) * 3.0, 0.0, 1.0 ), 3.0 );
+         diffuseColor.rgb += vec3( 0.5, 0.62, 0.6 ) * caus * causMask * 0.75;
          // drifting cloud shadows across the terrain
          vec2 cp = vWPos.xz * 0.006 + vec2( uCloudT * 0.010, uCloudT * 0.004 );
          float cs = csFbm( cp );
@@ -2028,6 +2036,21 @@ water.material.onBeforeCompile = (shader) => {
       }`)
     .split('vec4( position, 1.0 )').join('vec4( dpos, 1.0 )');
   shader.fragmentShader = shader.fragmentShader
+    .replace('vec3 surfaceNormal = normalize( noise.xzy * vec3( 1.5, 1.0, 1.5 ) );',
+      `vec3 surfaceNormal = normalize( noise.xzy * vec3( 1.5, 1.0, 1.5 ) );
+      // add the swell gradient so glitter and shading follow the visible waves
+      {
+        vec2 sp = worldPosition.xz;
+        float fadeS = 1.0 - smoothstep( 140.0, 620.0, length( sp ) );
+        float gdx = 0.0, gdz = 0.0;
+        float p1 = dot( sp, vec2( 0.94, 0.34 ) ) * 0.020 + time * 0.8;
+        gdx += cos( p1 ) * 0.94 * 0.020 * 0.34; gdz += cos( p1 ) * 0.34 * 0.020 * 0.34;
+        float p2 = dot( sp, vec2( -0.37, 0.93 ) ) * 0.033 + time * 1.15 + 1.7;
+        gdx += cos( p2 ) * -0.37 * 0.033 * 0.22; gdz += cos( p2 ) * 0.93 * 0.033 * 0.22;
+        float p3 = dot( sp, vec2( 0.71, -0.70 ) ) * 0.061 + time * 1.6 + 4.2;
+        gdx += cos( p3 ) * 0.71 * 0.061 * 0.11; gdz += cos( p3 ) * -0.70 * 0.061 * 0.11;
+        surfaceNormal = normalize( surfaceNormal + vec3( -gdx, 0.0, -gdz ) * fadeS * 2.2 );
+      }`)
     .replace('void main() {', `uniform sampler2D tSeabed;
 uniform float uSunset;
 uniform float uCloudT;
@@ -2212,17 +2235,26 @@ let boatFlag = null;
   });
   hullGeo.rotateX(-Math.PI / 2);
   hullGeo.translate(0, 0.9, 0);
+  {
+    // flare the hull: narrow at the waterline, wider at the gunwale
+    const hp = hullGeo.attributes.position;
+    for (let i = 0; i < hp.count; i++) {
+      const k = 0.55 + 0.45 * THREE.MathUtils.clamp((hp.getY(i) - 0.9) / 0.9, 0, 1);
+      hp.setX(i, hp.getX(i) * k);
+    }
+    hullGeo.computeVertexNormals();
+  }
   const hullMat = new THREE.MeshStandardMaterial({ color: 0xc0a077, roughness: 0.75 });
   textured(hullMat, PLANKS_URL, 0.7, 0.7);
   const hull = new THREE.Mesh(hullGeo, hullMat);
-  hull.position.y = -0.28;   // waterline cuts the hull, not sits on top of it
+  hull.position.y = -1.27;   // waterline cuts a third up the hull side
   hull.castShadow = true;
   boat.add(hull);
 
   // thwarts (seats) so the hull reads as a boat, not a tub
   for (const zOff of [-0.9, 0.5]) {
     const seat = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.32), woodMat);
-    seat.position.set(0, 0.45, zOff);
+    seat.position.set(0, 0.35, zOff);
     boat.add(seat);
   }
   const rim = new THREE.Mesh(
@@ -2231,14 +2263,14 @@ let boatFlag = null;
   );
   rim.rotation.x = Math.PI / 2;
   rim.scale.set(1, 2.1, 1);
-  rim.position.y = 0.67;
+  rim.position.y = 0.55;
   boat.add(rim);
 
   const mast = new THREE.Mesh(
     new THREE.CylinderGeometry(0.05, 0.07, 4.6, 8),
     new THREE.MeshStandardMaterial({ color: 0x8a6a48, roughness: 0.8 })
   );
-  mast.position.set(0, 2.85, 0.2);
+  mast.position.set(0, 2.6, 0.2);
   mast.castShadow = true;
   boat.add(mast);
 
@@ -2276,7 +2308,7 @@ let boatFlag = null;
     );
   };
   const sail = new THREE.Mesh(sailGeo, sailMat);
-  sail.position.set(0, 0.87, 0.15);
+  sail.position.set(0, 0.43, 0.15);
   sail.rotation.y = Math.PI / 2;
   sail.castShadow = true;
   boat.add(sail);
@@ -2286,7 +2318,7 @@ let boatFlag = null;
     new THREE.MeshStandardMaterial({ color: 0xb35548, roughness: 0.6 })
   );
   flag.rotation.z = -Math.PI / 2;
-  flag.position.set(0, 5.15, 0.05);
+  flag.position.set(0, 4.85, 0.05);
   boat.add(flag);
   boatFlag = flag;
 
