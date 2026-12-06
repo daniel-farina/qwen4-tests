@@ -34,6 +34,10 @@ python3 -m http.server 8384     # or any static file server
   chips (overview, beach, lighthouse, dock, boat follow-cam), time-of-day slider, seed
   regrow, surf audio.
 - **Landing page**: hero copy, control dock, help popover, mobile layout, intro fly-in.
+- **Mobile**: adaptive quality on touch/small screens (1.5× pixel ratio cap, 2048 shadows,
+  256² water reflections, 1500 grass instances, GTAO skipped), hold-to-walk touch control
+  in walk mode, collapsible dock behind a top-bar pill, safe-area insets and 40 px tap
+  targets, landscape-phone layout.
 
 ## Controls
 

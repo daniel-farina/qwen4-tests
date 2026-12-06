@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>ISLA — a procedural island that grows in your browser</title>
 <meta name="description" content="A living, fully interactive procedural island: every palm, pebble and wave generated from a seed. Orbit, walk, relight the sun." />
 <style>
@@ -25,13 +25,13 @@
   .brand { font-weight: 650; letter-spacing: 3px; font-size: 15px; text-shadow: 0 1px 8px rgba(0,0,0,0.5); }
   .brand span {
     display: block; font-weight: 400; letter-spacing: 1.4px; font-size: 10.5px;
-    opacity: 0.65; text-transform: uppercase;
+    opacity: 0.65; text-transform: uppercase; white-space: nowrap;
   }
   .top-actions { display: flex; gap: 8px; }
   .icon-btn {
     background: rgba(14, 20, 24, 0.55); border: 1px solid rgba(255,255,255,0.14);
     color: #e9edee; border-radius: 999px; padding: 7px 14px; font-size: 12.5px;
-    cursor: pointer; backdrop-filter: blur(10px);
+    cursor: pointer; backdrop-filter: blur(10px); white-space: nowrap;
   }
   .icon-btn:hover { background: rgba(30, 40, 46, 0.7); }
   .hero { position: absolute; left: 26px; bottom: 30px; max-width: 560px; animation: rise 0.9s ease 0.5s both; }
@@ -94,10 +94,32 @@
   body.walking .hero, body.walking .dock { display: none; }
   .exit-walk { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); display: none; }
   body.walking .exit-walk { display: block; }
+  /* iOS Safari needs the prefixed backdrop filter */
+  .icon-btn, .btn, .dock, .card { -webkit-backdrop-filter: blur(12px); }
   @media (max-width: 720px) {
-    .dock { right: 12px; left: 12px; width: auto; bottom: 12px; }
-    .hero { left: 16px; right: 16px; bottom: 216px; }
+    .dock {
+      right: 12px; left: 12px; width: auto;
+      bottom: calc(12px + env(safe-area-inset-bottom));
+    }
+    .hero { left: 16px; right: 16px; bottom: calc(140px + env(safe-area-inset-bottom)); }
     .hero h1 br { display: none; }
+  }
+  /* collapsible dock — hidden by default on touch devices; the top-bar
+     Controls pill toggles it */
+  .dock.collapsed { display: none; }
+  /* hold-to-walk touch control: walk mode only, coarse pointers only */
+  .walk-fwd { display: none; }
+  body.touch .btn, body.touch .icon-btn, body.touch .chip { min-height: 40px; }
+  body.touch.walking .walk-fwd {
+    display: block; position: absolute; left: 50%; transform: translateX(-50%);
+    bottom: calc(26px + env(safe-area-inset-bottom)); padding: 14px 26px;
+  }
+  /* short landscape screens (phone rotated) */
+  @media (max-height: 480px) {
+    .hero { bottom: 12px; }
+    .hero p { display: none; }
+    .hero h1 { font-size: clamp(20px, 4vw, 30px); }
+    .dock { max-height: calc(100vh - 90px); overflow-y: auto; bottom: 12px; }
   }
 </style>
 </head>
@@ -108,6 +130,7 @@
   <header class="topbar">
     <div class="brand">ISLA<span>procedural island</span></div>
     <div class="top-actions">
+      <button id="btnDock" class="icon-btn">Controls</button>
       <button id="btnSound" class="icon-btn" aria-pressed="false">Sound off</button>
       <button id="btnHelp" class="icon-btn" title="Controls">?</button>
     </div>
@@ -144,6 +167,7 @@
   </aside>
 
   <button id="btnExitWalk" class="icon-btn exit-walk">Exit walk</button>
+  <button id="btnFwd" class="icon-btn walk-fwd">Hold to walk</button>
 
   <aside class="card" id="card" hidden>
     <h2 id="cardTitle"></h2>
@@ -188,10 +212,15 @@ import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 
+// phones / touch: lower pixel ratio, smaller shadows and reflections, less
+// grass, and skip the GTAO pass entirely
+const MOBILE = matchMedia('(pointer: coarse)').matches
+            || Math.min(innerWidth, innerHeight) < 700;
+
 // ---------------- basics ----------------
 const app = document.getElementById('app');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, MOBILE ? 1.5 : 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -333,7 +362,7 @@ let sunsetTarget = 0, sunsetMix = 0;
 const sunLight = new THREE.DirectionalLight(0xfff2e0, 3.2);
 sunLight.position.copy(sun).multiplyScalar(300);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(4096, 4096);
+sunLight.shadow.mapSize.set(MOBILE ? 2048 : 4096, MOBILE ? 2048 : 4096);
 sunLight.shadow.camera.left = -100;
 sunLight.shadow.camera.right = 100;
 sunLight.shadow.camera.top = 100;
@@ -1171,7 +1200,7 @@ float csFbm( vec2 p ) {
          transformed.z += cos( uWindT * 1.4 + gph * 1.3 ) * 0.1 * bendAmt * gust;`
       );
     };
-    const N = 3000;
+    const N = MOBILE ? 1500 : 3000;
     const grass = new THREE.InstancedMesh(bladeGeo, bladeMat, N);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
@@ -2001,9 +2030,9 @@ const waterNormal = new THREE.TextureLoader().load(
   'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples/textures/waternormals.jpg',
   (t) => { t.wrapS = t.wrapT = THREE.RepeatWrapping; }
 );
-const water = new Water(new THREE.PlaneGeometry(2000, 2000, 128, 128), {
-  textureWidth: 512,
-  textureHeight: 512,
+const water = new Water(new THREE.PlaneGeometry(2000, 2000, MOBILE ? 96 : 128, MOBILE ? 96 : 128), {
+  textureWidth: MOBILE ? 256 : 512,
+  textureHeight: MOBILE ? 256 : 512,
   waterNormals: waterNormal,
   sunDirection: sun.clone(),
   sunColor: 0xfff4e0,
@@ -2454,14 +2483,16 @@ addEventListener('pointerup', () => { walk.dragging = false; });
 // SMAA restores edge AA that the composer's offscreen target loses.
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
-gtao.updateGtaoMaterial({
-  radius: 0.9, distanceExponent: 1.4, thickness: 0.35, scale: 1.0,
-  samples: 16, distanceFallOff: 1.0, screenSpaceRadius: false,
-});
-gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, radiusExponent: 1, rings: 2, samples: 16 });
-gtao.blendIntensity = 0.75;
-composer.addPass(gtao);
+if (!MOBILE) {
+  const gtao = new GTAOPass(scene, camera, innerWidth, innerHeight);
+  gtao.updateGtaoMaterial({
+    radius: 0.9, distanceExponent: 1.4, thickness: 0.35, scale: 1.0,
+    samples: 16, distanceFallOff: 1.0, screenSpaceRadius: false,
+  });
+  gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 4, radiusExponent: 1, rings: 2, samples: 16 });
+  gtao.blendIntensity = 0.75;
+  composer.addPass(gtao);
+}
 // threshold above 1.0 so only true HDR emitters bloom (sun glow, lamp, flames,
 // glitter) — the stylized sky tops out below it and stays crisp
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.25, 0.4, 1.05);
@@ -2827,6 +2858,25 @@ $id('btnExitWalk').addEventListener('click', () => {
   exitWalk();
   syncWalkUI();
 });
+
+// collapsible dock: collapsed by default on touch devices
+const dockEl = document.querySelector('.dock');
+const btnDock = $id('btnDock');
+if (MOBILE) dockEl.classList.add('collapsed');
+btnDock.addEventListener('click', () => {
+  dockEl.classList.toggle('collapsed');
+  btnDock.textContent = dockEl.classList.contains('collapsed') ? 'Controls' : 'Hide controls';
+});
+
+document.body.classList.toggle('touch', MOBILE);
+
+// hold-to-walk for touch devices (walk mode has no WASD on a phone)
+const btnFwd = $id('btnFwd');
+const setFwd = (on) => { walkKeys['KeyW'] = on; };
+btnFwd.addEventListener('pointerdown', (e) => { e.preventDefault(); setFwd(true); });
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) {
+  btnFwd.addEventListener(ev, () => setFwd(false));
+}
 
 const btnSound = $id('btnSound');
 btnSound.addEventListener('click', () => {
