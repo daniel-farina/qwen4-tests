@@ -10,9 +10,54 @@ produced. The root `index.html` is the demo directory; each demo lives in its ow
 The point of these tests is not the artifact itself but the *process*: whether the model can
 plan, execute, verify visually, debug against evidence, and iterate for hours without drifting.
 
+### Demos
+
+| # | Demo | Links |
+|---|---|---|
+| **Demo 001** | **ISLA** — procedural tropical island realism loop & landing page | [Play (`./island/`)](https://daniel-farina.github.io/qwen4-tests/island/) · [Island README](./island/README.md) |
+| **Demo 002** | **X-Wing Flight Sim** (v62 · 53 autonomous commits · 4,192 lines) | [Play (`./xwing/`)](https://daniel-farina.github.io/qwen4-tests/xwing/) · [Planet Texture Lab (`./xwing/planet-lab.html`)](https://daniel-farina.github.io/qwen4-tests/xwing/planet-lab.html) · [Build Log (`./xwing/BUILDLOG.md`)](./xwing/BUILDLOG.md) |
+
 ---
 
-## Experiment 1 — `island/`: procedural island realism loop
+## Demo 002 — `xwing/`: X-Wing Flight Sim (v62 · 53 autonomous commits · 4,192 lines)
+
+- **Playable game:** [`./xwing/`](https://daniel-farina.github.io/qwen4-tests/xwing/) (`https://daniel-farina.github.io/qwen4-tests/xwing/`)
+- **Planet Texture Lab:** [`./xwing/planet-lab.html`](https://daniel-farina.github.io/qwen4-tests/xwing/planet-lab.html) (`https://daniel-farina.github.io/qwen4-tests/xwing/planet-lab.html`)
+- **Build Log (verbatim prompts, loops & v1–v62 notes):** [`./xwing/BUILDLOG.md`](./xwing/BUILDLOG.md)
+
+### Overview
+
+Built from scratch in a single self-contained HTML file (`xwing/index.html`, 4,192 lines) across
+**62 iterations and 53 autonomous commits** with zero external geometry, texture, or audio assets
+(only `three.js` r160 from CDN). Every mesh, bump/albedo map, planet shader/texture, HUD element,
+and WebAudio synthesizer was written directly by the model and visually verified in headless
+browser captures at each step.
+
+### Highlights
+
+- **Hand-built X-Wing & flight model:** fuselage, canopy, dorsal spine, four articulated S-foils
+  that fold/open with throttle, HDR glowing engine pods with throttle-reactive exhaust plumes,
+  multiple camera angles, and boost FOV kick (62° → 69° eased under afterburner).
+- **Procedural space environment & Planet Texture Lab:** banded rust planet, companion worlds,
+  starfield, destructible instanced asteroid belt (690 rocks that collapse on volley hits and
+  reform between waves), plus a standalone [`planet-lab.html`](./xwing/planet-lab.html) workbench
+  for inspecting and tuning procedural planet textures.
+- **Wave combat & tactical HUD:** scout/heavy/missile enemies, targeting scanner, draining kill-chain
+  combo bar, floating spatial score popups, gunnery accuracy & run stats on the pause plate,
+  photo mode, WebAudio synthesized engine/combat audio, and persistent bloom + render-scale
+  (100 / 75 / 50%) quality controls.
+
+### Prompts (verbatim, summary)
+
+1. `next, create a new demo inside /xwing  it will be a 3d xwing fighter yet, you must document the prompts I sent, loops i sent, etc as you build it, start a loop and improve it as much as possible for the next 1 hour, the iteration shouod run very often as often as possible and make the game better, realsitic, etc, you cna do research on chrome for resources, tectures and ways to improve the game, you must write teh code yourself.`
+2. `too slow, loops shpuld run faster based on yorur progress? and you should aim todo more on eahc loop?`
+3. `xwing should fold as you go faster? multiple camera angles? more plants, relistci tecture? shooting? enemies, etc?`
+
+Full verbatim prompt log, loop cadence, and per-version verification notes live in [`./xwing/BUILDLOG.md`](./xwing/BUILDLOG.md).
+
+---
+
+## Demo 001 — Experiment 1 — `island/`: procedural island realism loop
 
 ### Origin
 

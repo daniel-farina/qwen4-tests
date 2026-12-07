@@ -1,0 +1,4193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>X-WING — flight demo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='6'%20fill='%2305070c'/%3E%3Cg%20stroke='%23a8d8cc'%20stroke-width='2.4'%20stroke-linecap='round'%3E%3Cpath%20d='M9%209l14%2014M23%209L9%2023'/%3E%3C/g%3E%3Ccircle%20cx='16'%20cy='16'%20r='3.4'%20fill='%23e6f2ee'/%3E%3C/svg%3E">
+<meta name="description" content="A flyable procedural X-wing fighter in the browser: three.js, hand-built geometry, spaceflight controls and HUD." />
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: #05070c; }
+  #app { position: fixed; inset: 0; }
+  #hud {
+    position: fixed; inset: 0; pointer-events: none; z-index: 4;
+    font-family: "SF Mono", "Cascadia Code", ui-monospace, monospace;
+    color: #bcd8d2; text-shadow: 0 1px 4px rgba(0,0,0,0.7);
+  }
+  #hud .panel {
+    position: absolute; left: 18px; top: 16px;
+    background: rgba(6, 12, 14, 0.42); border: 1px solid rgba(150, 200, 190, 0.22);
+    border-radius: 10px; padding: 10px 14px; font-size: 12px; line-height: 1.9;
+    min-width: 172px; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  }
+  #hud .panel b { color: #e6f2ee; font-weight: 600; }
+  #hud .bar {
+    position: relative; height: 6px; border-radius: 3px; margin: 4px 0 8px;
+    background: rgba(150, 200, 190, 0.16); overflow: hidden;
+  }
+  #hud .bar i {
+    position: absolute; inset: 0; transform-origin: left;
+    background: linear-gradient(90deg, #5f8f86, #a8d8cc);
+    transform: scaleX(0.4);
+  }
+  #hud .keys {
+    position: absolute; right: 18px; bottom: 14px; text-align: right;
+    font-size: 11px; line-height: 1.8; opacity: 0.75;
+  }
+  #hud .title {
+    position: absolute; left: 18px; bottom: 14px; font-size: 12px;
+    letter-spacing: 2px; opacity: 0.8;
+  }
+  #hud .boot {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: #05070c; font-size: 13px; letter-spacing: 3px; color: #7ba39b;
+    transition: opacity 0.8s ease; z-index: 6;
+  }
+  #hud .boot.gone { opacity: 0; pointer-events: none; }
+  #dmg {
+    position: fixed; inset: 0; pointer-events: none; z-index: 3; opacity: 0;
+    background: radial-gradient(ellipse at center, transparent 52%, rgba(190, 40, 26, 0.55) 100%);
+  }
+  #glass {
+    position: fixed; inset: 0; pointer-events: none; z-index: 2; display: none;
+    background:
+      linear-gradient(90deg, rgba(16, 22, 26, 0.85) 0 2.5%, transparent 2.5% 97.5%, rgba(16, 22, 26, 0.85) 97.5% 100%),
+      repeating-linear-gradient(0deg, transparent 0 64px, rgba(150, 190, 200, 0.045) 64px 66px),
+      radial-gradient(ellipse at 50% 58%, transparent 58%, rgba(8, 16, 20, 0.55) 100%);
+  }
+  body.cockpit #glass { display: block; }
+  #reticle {
+    position: fixed; left: 50%; top: 50%; width: 26px; height: 26px;
+    margin: -13px 0 0 -13px; pointer-events: none; z-index: 3; display: none;
+  }
+  #reticle::before, #reticle::after {
+    content: ''; position: absolute; background: rgba(170, 220, 205, 0.7);
+  }
+  #reticle::before { left: 50%; top: 0; width: 1px; height: 100%; }
+  #reticle::after { top: 50%; left: 0; height: 1px; width: 100%; }
+  body.locked #reticle { display: block; }
+  body.locked #hud .keys { display: none; }
+  #hud .panel.radar {
+    left: auto; right: 18px; top: 16px; min-width: 0;
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    padding: 10px 12px;
+  }
+  #hud .panel.radar .row {
+    display: flex; justify-content: space-between; width: 150px;
+    font-size: 10px; letter-spacing: 1px; opacity: 0.9;
+  }
+  #radar { display: block; }
+  #overlay { position: fixed; inset: 0; pointer-events: none; z-index: 3; }
+  #pops { position: fixed; inset: 0; pointer-events: none; z-index: 4; overflow: hidden; }
+  .pop {
+    position: absolute; transform: translate(-50%, -50%);
+    font: 12px "SF Mono", "Cascadia Code", ui-monospace, monospace;
+    letter-spacing: 1px; color: #e8b46a;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85); white-space: nowrap;
+  }
+  #canopy { position: fixed; inset: 0; pointer-events: none; z-index: 2; }
+  #pause {
+    position: fixed; inset: 0; display: none; place-items: center; z-index: 5;
+    background: rgba(4, 8, 10, 0.45); pointer-events: none;
+    font-family: "SF Mono", "Cascadia Code", ui-monospace, monospace;
+    color: #a8d8cc; letter-spacing: 4px; font-size: 14px;
+  }
+  #pause.show { display: grid; pointer-events: auto; }
+  #pause .pcol { display: grid; place-items: center; text-align: center; }
+  #pause .pbtns { display: flex; gap: 10px; margin-top: 14px; }
+  #pause button {
+    pointer-events: auto; cursor: pointer;
+    background: rgba(10, 20, 22, 0.8); color: #a8d8cc;
+    border: 1px solid rgba(150, 200, 190, 0.4); border-radius: 3px;
+    font: 11px "SF Mono", "Cascadia Code", ui-monospace, monospace;
+    letter-spacing: 2px; padding: 7px 14px;
+  }
+  #pause button:hover { background: rgba(30, 50, 50, 0.9); }
+  #pause .pstats {
+    margin-top: 14px; font-size: 11px; letter-spacing: 1px; color: #7fb4a8;
+    display: grid; grid-template-columns: auto auto; gap: 3px 16px;
+    text-align: left; opacity: 0.9;
+  }
+  body.photo #hud, body.photo #overlay, body.photo #banner, body.photo #warnvig, body.photo #pops { display: none; }
+  #upg {
+    position: fixed; inset: 0; display: none; z-index: 6; pointer-events: auto;
+    align-items: center; justify-content: center; gap: 18px;
+    background: rgba(4, 8, 10, 0.55);
+    font-family: "SF Mono", "Cascadia Code", ui-monospace, monospace; color: #bcd8d2;
+  }
+  #upg.show { display: flex; }
+  #upg .upg-title {
+    position: absolute; top: 32%; width: 100%; text-align: center;
+    letter-spacing: 3px; font-size: 13px; color: #a8d8cc;
+  }
+  #upg .card {
+    width: 190px; margin-top: 46px; padding: 16px 14px;
+    border: 1px solid rgba(150, 200, 190, 0.35); border-radius: 6px;
+    background: rgba(10, 18, 20, 0.9); cursor: pointer;
+    text-align: center; font-size: 12px; letter-spacing: 1px;
+  }
+  #upg .card:hover { border-color: rgba(168, 216, 204, 0.8); background: rgba(18, 30, 32, 0.95); }
+  #upg .card b { display: block; font-size: 16px; margin-bottom: 8px; color: #a8d8cc; }
+  #upg .card span { display: block; margin-top: 8px; color: #7fa89f; font-size: 11px; }
+  #warnvig {
+    position: fixed; inset: 0; pointer-events: none; z-index: 3; opacity: 0;
+    background: radial-gradient(ellipse at center, transparent 55%, rgba(190, 40, 26, 0.4) 100%);
+  }
+  body.critical #warnvig { animation: dmgpulse 1.2s ease-in-out infinite; }
+  @keyframes dmgpulse { 0%, 100% { opacity: 0.22; } 50% { opacity: 0.5; } }
+  #hud .warn {
+    position: absolute; left: 50%; top: 12%; transform: translateX(-50%);
+    padding: 4px 14px; border: 1px solid rgba(214, 90, 70, 0.55); border-radius: 4px;
+    color: #e8a091; font-size: 12px; letter-spacing: 3px; display: none;
+    animation: warnpulse 1s ease-in-out infinite;
+  }
+  body.critical #hud .warn { display: block; }
+  @keyframes warnpulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 0.95; } }
+  #banner {
+    position: fixed; left: 0; right: 0; top: 16%; text-align: center;
+    font-family: "SF Mono", "Cascadia Code", ui-monospace, monospace;
+    font-size: 20px; letter-spacing: 6px; color: #bcd8d2;
+    text-shadow: 0 1px 8px rgba(0, 0, 0, 0.8);
+    opacity: 0; transition: opacity 0.5s ease; pointer-events: none; z-index: 5;
+  }
+  #banner.show { opacity: 0.92; }
+  #feed {
+    position: fixed; right: 20px; top: 216px; text-align: right;
+    font-family: "SF Mono", ui-monospace, monospace; font-size: 11px;
+    letter-spacing: 1px; color: #d8b48c; pointer-events: none; z-index: 4;
+  }
+  #feed .feedline { animation: feedfade 2.6s ease-out forwards; }
+  @keyframes feedfade {
+    0% { opacity: 0; transform: translateY(5px); }
+    12% { opacity: 0.95; transform: translateY(0); }
+    70% { opacity: 0.75; }
+    100% { opacity: 0; }
+  }
+  @media (max-width: 860px) {
+    #hud .keys { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="dmg"></div>
+<div id="warnvig"></div>
+<div id="glass"></div>
+<div id="reticle"></div>
+<div id="banner"></div>
+<canvas id="overlay"></canvas>
+<div id="pops"></div>
+<canvas id="canopy"></canvas>
+<div id="pause"><div class="pcol">PAUSED · ESC TO RESUME<span class="pbtns"><button id="pRes">RESUME</button><button id="pRe">RESTART RUN</button></span><span class="pbtns"><button id="qBloom">BLOOM ON</button><button id="qRes">RES 100%</button></span><div class="pstats" id="pStats"></div></div></div>
+<div id="upg">
+  <div class="upg-title">WAVE CLEARED · CHOOSE A FITTING</div>
+  <div class="card" id="upg0"><b>1</b>PATCH HULL<span>+40 hull, now</span></div>
+  <div class="card" id="upg1"><b>2</b>OVERCHARGE<span>boost capacity +50%</span></div>
+  <div class="card" id="upg2"><b>3</b>QUICKSLASHES<span>gun cooldown −25%</span></div>
+</div>
+<div id="hud">
+  <div class="panel">
+    <div>SPD <b id="hSpd">0</b> m/s</div>
+    <div class="bar"><i id="hThr"></i></div>
+    <div>HDG <b id="hHdg">000</b>°</div>
+    <div>MODE <b id="hMode">CRUISE</b></div>
+    <div>CAM <b id="hCam">CHASE</b></div>
+    <div>BOOST <b id="hBoost">100</b>%</div>
+    <div>FLR <b id="hFlr">4</b></div>
+    <div class="bar"><i id="hBoostBar"></i></div>
+    <div>KILLS <b id="hKills">0</b></div>
+    <div>WAVE <b id="hWave">1</b></div>
+    <div>SCORE <b id="hScore">0</b></div>
+    <div>CHAIN <b id="hChain">—</b></div>
+    <div class="bar"><i id="hChainBar"></i></div>
+    <div>BEST <b id="hBest">—</b></div>
+    <div>HULL <b id="hInt">100</b>%</div>
+    <div class="bar"><i id="hIntBar" style="transform: scaleX(1)"></i></div>
+  </div>
+  <div class="panel radar">
+    <canvas id="radar" width="150" height="150"></canvas>
+    <div class="row"><span>TAC</span><span>TGT <b id="hTgt">----</b></span></div>
+  </div>
+  <div id="feed"></div>
+  <div class="warn">HULL CRITICAL</div>
+  <div class="keys">
+    click canvas to capture the mouse and fly · W/S throttle · Shift boost<br>
+    A/D or ←/→ turn · Q/E roll · Space fire · F flares · P autopilot · C camera · M audio · H photo mode · R restart
+  </div>
+  <div class="title">X-WING · FLIGHT DEMO</div>
+  <div class="boot" id="boot">SPOOLING INERTIAL GUIDANCE…</div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+// ---------------- renderer / scene ----------------
+const app = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x04060b);
+// Milky Way band: an equirectangular bake behind everything — a tilted
+// great-circle glow broken by dust lanes, kept dim enough that the point
+// stars and anchor spikes still own the sky. Base pixels match the old
+// flat background colour so off-band views are unchanged.
+const milkyTex = (() => {
+  const { makeNoise2D, fbm2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(0x51ce1);
+  const W = 1024, H = 512;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(W, H);
+  const d = img.data;
+  const ax = 0.38, ay = 0.80, az = -0.46; // tilted galactic pole
+  for (let y = 0; y < H; y++) {
+    const v = (y + 0.5) / H;
+    const lat = (v - 0.5) * Math.PI;
+    const cl = Math.cos(lat), sl = Math.sin(lat);
+    for (let x = 0; x < W; x++) {
+      const u = (x + 0.5) / W;
+      const lon = (u - 0.5) * Math.PI * 2;
+      const dx = cl * Math.cos(lon), dy = sl, dz = cl * Math.sin(lon);
+      const da = dx * ax + dy * ay + dz * az;
+      const band = Math.exp(-da * da * 9);
+      const f = fbm2(noise, u, v, 5, 3, 0.5, 0.7) * 0.5 + 0.5;
+      const l = fbm2(noise, u * 2.3 + 11, v * 2.3 + 5, 4, 6, 0.5, 0.6) * 0.5 + 0.5;
+      const lane = 0.30 + 0.70 * smoothstep(0.32, 0.70, l);
+      const k = band * (0.35 + f * 0.65) * lane;
+      const i = (y * W + x) * 4;
+      d[i] = 4 + k * 58;
+      d[i + 1] = 6 + k * 52;
+      d[i + 2] = 11 + k * 62;
+      d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.mapping = THREE.EquirectangularReflectionMapping;
+  return t;
+})();
+scene.background = milkyTex;
+
+const camera = new THREE.PerspectiveCamera(62, innerWidth / innerHeight, 0.1, 4000);
+camera.position.set(0, 4, -14);
+
+const params = new URLSearchParams(location.search);
+const AUTO = params.has('auto');
+
+// ---------------- lights ----------------
+const sun = new THREE.DirectionalLight(0xfff1dd, 2.7);
+sun.position.set(60, 34, 46);
+scene.add(sun);
+scene.add(new THREE.AmbientLight(0x3a4a5c, 0.85));
+const rim = new THREE.DirectionalLight(0x6f8fb8, 0.5);
+rim.position.set(-50, -18, -60);
+scene.add(rim);
+// faint headlight parented to the camera so the hull never goes fully black
+// when flying away from the sun (space-sim convention)
+const headlight = new THREE.DirectionalLight(0x9fb4cc, 0.45);
+headlight.position.set(0, 0, 0.1);
+headlight.target.position.set(0, 0, -1);
+camera.add(headlight);
+camera.add(headlight.target);
+scene.add(camera);
+
+// ---------------- stars ----------------
+// soft round dot so point sprites stop rendering as hard squares
+const softDotTex = (() => {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 32;
+  const cx = cv.getContext('2d');
+  const g = cx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.4, 'rgba(255,255,255,0.7)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  cx.fillStyle = g;
+  cx.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(cv);
+})();
+{
+  const N = 3200;
+  const pos = new Float32Array(N * 3);
+  const col = new Float32Array(N * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < N; i++) {
+    // uniform on a shell
+    const u = Math.random() * 2 - 1;
+    const a = Math.random() * Math.PI * 2;
+    const r = 900 + Math.random() * 900;
+    const s = Math.sqrt(1 - u * u);
+    pos[i * 3] = Math.cos(a) * s * r;
+    pos[i * 3 + 1] = u * r;
+    pos[i * 3 + 2] = Math.sin(a) * s * r;
+    const t = Math.random();
+    c.setHSL(t < 0.7 ? 0.6 : 0.08, 0.25 * Math.random(), 0.55 + 0.4 * Math.random());
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const stars = new THREE.Points(g, new THREE.PointsMaterial({
+    size: 2.6, sizeAttenuation: true, vertexColors: true, map: softDotTex,
+    transparent: true, opacity: 0.95, depthWrite: false,
+  }));
+  scene.add(stars);
+}
+
+// ---------------- anchor stars with diffraction spikes ----------------
+// a few bright stars carry four-way spikes so the sky reads as photographic
+// rather than dotted; additive blending means the black canvas corners add
+// nothing over the dome
+{
+  const S = 128;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#000';
+  cx.fillRect(0, 0, S, S);
+  const core = cx.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S * 0.16);
+  core.addColorStop(0, 'rgba(255, 252, 245, 1)');
+  core.addColorStop(0.4, 'rgba(255, 244, 220, 0.55)');
+  core.addColorStop(1, 'rgba(255, 240, 210, 0)');
+  cx.fillStyle = core;
+  cx.fillRect(0, 0, S, S);
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    cx.save();
+    cx.translate(S / 2, S / 2);
+    cx.rotate(Math.atan2(dy, dx));
+    const lg = cx.createLinearGradient(0, 0, S / 2, 0);
+    lg.addColorStop(0, 'rgba(255, 248, 230, 0.85)');
+    lg.addColorStop(1, 'rgba(255, 248, 230, 0)');
+    cx.fillStyle = lg;
+    cx.beginPath();
+    cx.moveTo(0, -2.2); cx.lineTo(S / 2, 0); cx.lineTo(0, 2.2);
+    cx.closePath(); cx.fill();
+    cx.restore();
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const N = 60;
+  const pos = new Float32Array(N * 3);
+  const col = new Float32Array(N * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < N; i++) {
+    const u = Math.random() * 2 - 1;
+    const a = Math.random() * Math.PI * 2;
+    const r = 1500 + Math.random() * 400;
+    const s = Math.sqrt(1 - u * u);
+    pos[i * 3] = Math.cos(a) * s * r;
+    pos[i * 3 + 1] = u * r;
+    pos[i * 3 + 2] = Math.sin(a) * s * r;
+    c.setHSL(Math.random() < 0.7 ? 0.09 : 0.58, 0.35 * Math.random(), 0.75 + 0.2 * Math.random());
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  const sg = new THREE.BufferGeometry();
+  sg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  sg.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const spikes = new THREE.Points(sg, new THREE.PointsMaterial({
+    size: 60, sizeAttenuation: true, vertexColors: true, map: tex,
+    transparent: true, opacity: 0.95, depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  }));
+  scene.add(spikes);
+}
+
+// ---------------- milky way dome + speed dust + sun glare ----------------
+// (techniques researched 2026-12-06: baked band dome from the procedural-
+//  stars work, streaming point field + fov kick from the warp starfields)
+const mwDome = (() => {
+  // 4096×2048: at 1024×512 the baked stars magnified into soft blobs
+  const W = 4096, H = 2048;
+  const cv = document.createElement('canvas');
+  cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#04060b';
+  cx.fillRect(0, 0, W, H);
+  cx.save();
+  cx.translate(W / 2, H / 2);
+  cx.rotate(-0.35);
+  // layered soft gradients read as a glowing band; hard lane strokes read as
+  // concentric rings from inside the dome, so lanes are only faint flecks
+  const mkBand = (h, a) => {
+    const g = cx.createLinearGradient(0, -h, 0, h);
+    g.addColorStop(0, 'rgba(140, 160, 200, 0)');
+    g.addColorStop(0.5, `rgba(170, 185, 215, ${a})`);
+    g.addColorStop(1, 'rgba(140, 160, 200, 0)');
+    cx.fillStyle = g;
+    cx.fillRect(-W / 2, -h, W, h * 2);
+  };
+  mkBand(600, 0.09);
+  mkBand(280, 0.14);
+  mkBand(104, 0.2);
+  // galactic bulge
+  cx.save();
+  cx.translate(720, 0);
+  cx.scale(1.7, 0.5);
+  const bg = cx.createRadialGradient(0, 0, 4, 0, 0, 560);
+  bg.addColorStop(0, 'rgba(215, 220, 240, 0.28)');
+  bg.addColorStop(1, 'rgba(215, 220, 240, 0)');
+  cx.fillStyle = bg;
+  cx.beginPath();
+  cx.arc(0, 0, 560, 0, Math.PI * 2);
+  cx.fill();
+  cx.restore();
+  cx.strokeStyle = 'rgba(8, 12, 20, 0.12)';
+  for (let i = 0; i < 24; i++) {
+    cx.lineWidth = 2 + Math.random() * 4;
+    cx.beginPath();
+    const y = -160 + Math.random() * 320;
+    const x0 = -W / 2 + Math.random() * 1200;
+    const len = 800 + Math.random() * 1600;
+    cx.moveTo(x0, y);
+    cx.bezierCurveTo(x0 + len * 0.3, y + 24, x0 + len * 0.7, y - 24, x0 + len, y);
+    cx.stroke();
+  }
+  cx.restore();
+  // radial dots, not 1px rects: a 1-texel star magnifies into a visible
+  // square across the 1600 m dome
+  // star radius in CANVAS texels: 0.4–0.9 px ≈ 0.02–0.05° on the sphere, so
+  // mip filtering averages them into crisp small stars instead of blobs
+  for (let i = 0; i < 6000; i++) {
+    const inBand = Math.random() < 0.6;
+    const x = Math.random() * W;
+    const y = inBand ? H / 2 + (Math.random() - 0.5) * 880 : Math.random() * H;
+    const r = 0.4 + Math.random() * 0.5;
+    const a = 0.25 + Math.random() * 0.65;
+    const g = cx.createRadialGradient(x, y, 0, x, y, r * 2);
+    g.addColorStop(0, `rgba(${200 + Math.random() * 55 | 0},${205 + Math.random() * 50 | 0},255,${a})`);
+    g.addColorStop(1, 'rgba(200, 210, 255, 0)');
+    cx.fillStyle = g;
+    cx.fillRect(x - r * 2, y - r * 2, r * 4, r * 4);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  const dome = new THREE.Mesh(
+    new THREE.SphereGeometry(1600, 32, 24),
+    new THREE.MeshBasicMaterial({ map: tex, side: THREE.BackSide, depthWrite: false })
+  );
+  scene.add(dome);
+  return dome;
+})();
+
+// speed dust: particles streaming past the hull sell velocity
+const DUST_N = 400;
+const dustPos = new Float32Array(DUST_N * 3);
+for (let i = 0; i < DUST_N; i++) {
+  dustPos[i * 3] = (Math.random() - 0.5) * 80;
+  dustPos[i * 3 + 1] = (Math.random() - 0.5) * 80;
+  dustPos[i * 3 + 2] = (Math.random() - 0.5) * 80;
+}
+const dustGeo = new THREE.BufferGeometry();
+dustGeo.setAttribute('position', new THREE.BufferAttribute(dustPos, 3));
+// per-particle brightness: points streaming within a couple of metres of the
+// lens would bloom into soft blobs, so fade them out by camera distance
+const dustCol = new Float32Array(DUST_N * 3).fill(1);
+dustGeo.setAttribute('color', new THREE.BufferAttribute(dustCol, 3));
+const dustMat = new THREE.PointsMaterial({
+  color: 0x9fc4d8, size: 0.07, sizeAttenuation: true, transparent: true,
+  map: softDotTex, vertexColors: true,
+  opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false,
+});
+const dust = new THREE.Points(dustGeo, dustMat);
+dust.frustumCulled = false;
+scene.add(dust);
+function stepDust(dt) {
+  const o = dustGeo.attributes.position;
+  for (let i = 0; i < DUST_N; i++) {
+    let x = o.getX(i) - shipVel.x * dt * 0.9;
+    let y = o.getY(i) - shipVel.y * dt * 0.9;
+    let z = o.getZ(i) - shipVel.z * dt * 0.9;
+    const dx = x - ship.position.x, dy = y - ship.position.y, dz = z - ship.position.z;
+    const d2 = dx * dx + dy * dy + dz * dz;
+    const ahead = dx * fwd.x + dy * fwd.y + dz * fwd.z;
+    if (d2 > 6400 || ahead < -25) {
+      // keep the respawn shell wider than the lens so points never bloom
+      // into huge soft blobs right at the camera
+      const a = 35 + Math.random() * 45;
+      x = ship.position.x + fwd.x * a + (Math.random() - 0.5) * 90;
+      y = ship.position.y + fwd.y * a + (Math.random() - 0.5) * 90;
+      z = ship.position.z + fwd.z * a + (Math.random() - 0.5) * 90;
+    }
+    o.setXYZ(i, x, y, z);
+    const dc = Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z);
+    const f = THREE.MathUtils.smoothstep(dc, 3, 14);
+    dustCol[i * 3] = dustCol[i * 3 + 1] = dustCol[i * 3 + 2] = f;
+  }
+  o.needsUpdate = true;
+  dustGeo.attributes.color.needsUpdate = true;
+  const boost = keys['ShiftLeft'] || keys['ShiftRight'];
+  // boost-only: at cruise the points read as snow, not speed
+  dustMat.opacity = boost ? 0.32 : 0.04;
+}
+
+// sun glare: HDR sprite parked along the sun direction from the camera
+const sunDirV = new THREE.Vector3();
+const camFwd = new THREE.Vector3();
+const sunGlare = new THREE.Sprite(new THREE.SpriteMaterial({
+  map: (() => {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 128;
+    const cx = cv.getContext('2d');
+    const g = cx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255, 246, 224, 1)');
+    g.addColorStop(0.25, 'rgba(255, 232, 192, 0.45)');
+    g.addColorStop(1, 'rgba(255, 220, 170, 0)');
+    cx.fillStyle = g;
+    cx.fillRect(0, 0, 128, 128);
+    return new THREE.CanvasTexture(cv);
+  })(),
+  color: new THREE.Color(2.0, 1.8, 1.4),
+  blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0,
+}));
+sunGlare.scale.setScalar(300);
+scene.add(sunGlare);
+function stepGlare() {
+  sunDirV.copy(sun.position).normalize();
+  sunGlare.position.copy(camera.position).addScaledVector(sunDirV, 1200);
+  camera.getWorldDirection(camFwd);
+  const face = Math.max(0, camFwd.dot(sunDirV));
+  sunGlare.material.opacity = 0.5 * Math.pow(face, 6);
+}
+
+/* ===== PRELUDE: seeded noise utilities. Copied with every generator. ===== */
+function PlanetNoisePrelude() {
+  // mulberry32: small, fast, deterministic seeded PRNG
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // 2D gradient (Perlin-style) noise. wrapX > 0 wraps the lattice x-coordinate
+  // modulo wrapX, which makes the noise exactly periodic in x — required for
+  // seamless equirectangular sphere textures.
+  function makeNoise2D(seed) {
+    const rand = mulberry32(seed);
+    const p = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) p[i] = i;
+    for (let i = 255; i > 0; i--) {
+      const j = (rand() * (i + 1)) | 0;
+      const t = p[i]; p[i] = p[j]; p[j] = t;
+    }
+    const perm = new Uint8Array(512);
+    for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+    const GX = [1, -1, 0, 0, 0.70710678, -0.70710678, 0.70710678, -0.70710678];
+    const GY = [0, 0, 1, -1, 0.70710678, 0.70710678, -0.70710678, -0.70710678];
+    function gdot(ix, iy, dx, dy, wrapX) {
+      let wx = ix;
+      if (wrapX > 0) { wx %= wrapX; if (wx < 0) wx += wrapX; }
+      const h = perm[(perm[wx & 255] + (iy & 255)) & 255];
+      const g = h & 7;
+      return GX[g] * dx + GY[g] * dy;
+    }
+    return function noise2(x, y, wrapX) {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const dx = x - xi, dy = y - yi;
+      const u = dx * dx * dx * (dx * (dx * 6 - 15) + 10); // quintic fade
+      const v = dy * dy * dy * (dy * (dy * 6 - 15) + 10);
+      const n00 = gdot(xi, yi, dx, dy, wrapX);
+      const n10 = gdot(xi + 1, yi, dx - 1, dy, wrapX);
+      const n01 = gdot(xi, yi + 1, dx, dy - 1, wrapX);
+      const n11 = gdot(xi + 1, yi + 1, dx - 1, dy - 1, wrapX);
+      const a = n00 + u * (n10 - n00);
+      const b = n01 + u * (n11 - n01);
+      return 2 * (a + v * (b - a)); // ~[-1, 1]
+    };
+  }
+  // fbm over u,v in [0,1). baseFreq = integer lattice cells across x; each
+  // octave doubles the frequency and wraps at its own frequency, so the sum
+  // stays seamless in x. yStretch < 1 stretches features horizontally.
+  function fbm2(noise, u, v, octaves, baseFreq, gain, yStretch) {
+    let amp = 1, f = baseFreq, sum = 0, norm = 0;
+    for (let o = 0; o < octaves; o++) {
+      sum += amp * noise(u * f, v * f * yStretch, f);
+      norm += amp; amp *= gain; f <<= 1;
+    }
+    return sum / norm;
+  }
+  // ridged multifractal: veins and crack networks
+  function ridged2(noise, u, v, octaves, baseFreq, gain, yStretch) {
+    let amp = 1, f = baseFreq, sum = 0, norm = 0;
+    for (let o = 0; o < octaves; o++) {
+      let n = noise(u * f, v * f * yStretch, f);
+      n = 1 - Math.abs(n);
+      sum += amp * n * n; norm += amp; amp *= gain; f <<= 1;
+    }
+    return sum / norm;
+  }
+  // rotate the hue of an [r,g,b] 0-1 triple by deg
+  function shiftHue(c, deg) {
+    if (!deg) return c;
+    const mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]);
+    const l = (mx + mn) / 2;
+    if (mx === mn) return c;
+    const d = mx - mn;
+    const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    let h;
+    if (mx === c[0]) h = ((c[1] - c[2]) / d + (c[1] < c[2] ? 6 : 0)) / 6;
+    else if (mx === c[1]) h = ((c[2] - c[0]) / d + 2) / 6;
+    else h = ((c[0] - c[1]) / d + 4) / 6;
+    h = (h + deg / 360) % 1; if (h < 0) h += 1;
+    const hue2rgb = (p, q, tt) => {
+      if (tt < 0) tt += 1; if (tt > 1) tt -= 1;
+      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+      if (tt < 1 / 2) return q;
+      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+      return p;
+    };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    return [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
+  }
+  // sample a multi-stop gradient at t in [0,1]; stops = [[pos, [r,g,b]], ...]
+  function ramp(stops, t) {
+    if (t <= stops[0][0]) return stops[0][1];
+    for (let i = 1; i < stops.length; i++) {
+      if (t <= stops[i][0]) {
+        const a = stops[i - 1], b = stops[i];
+        const k = (t - a[0]) / (b[0] - a[0]);
+        return [a[1][0] + (b[1][0] - a[1][0]) * k,
+                a[1][1] + (b[1][1] - a[1][1]) * k,
+                a[1][2] + (b[1][2] - a[1][2]) * k];
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+  const smoothstep = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  return { mulberry32, makeNoise2D, fbm2, ridged2, shiftHue, ramp, smoothstep };
+}
+
+/* ===== GENERATORS (each copyable: prelude + these functions = self-contained) ===== */
+
+// Gas giant: latitude bands warped by domain-warped fbm (turbulent fluid look,
+// never concentric rings), an oval spiral storm, polar darkening.
+function makeGasGiantTexture(opts = {}) {
+  const {
+    seed = 7, width = 2048, height = 1024,
+    bands = 9, turbulence = 0.55, stormSize = 0.5, hueShift = 0, shimmer = 0.45,
+  } = opts;
+  const { makeNoise2D, fbm2, shiftHue, ramp, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x9e3779b9);
+  const stops = [
+    [0.00, [0.42, 0.30, 0.21]], [0.30, [0.62, 0.45, 0.30]],
+    [0.55, [0.80, 0.66, 0.48]], [0.78, [0.90, 0.82, 0.66]],
+    [1.00, [0.95, 0.90, 0.78]],
+  ];
+  const stormStops = [
+    [0.0, [0.55, 0.33, 0.22]], [0.6, [0.78, 0.55, 0.38]], [1.0, [0.92, 0.78, 0.60]],
+  ];
+  const su = 0.3 + ((seed * 977) % 100) / 100 * 0.4;
+  const sv = 0.38 + ((seed * 31) % 100) / 100 * 0.24;
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const lat = Math.abs(v - 0.5) * 2; // 0 equator → 1 pole
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      // domain warp: two offset fbm fields displace the sampling point
+      const wx = u + turbulence * 0.30 * fbm2(noise, u + 3.1, v + 1.7, 2, 4, 0.5, 0.5);
+      const wy = v + turbulence * 0.22 * fbm2(noise, u - 1.9, v + 5.3, 2, 4, 0.5, 0.5);
+      // band coordinate: latitude pushed through turbulence so bands swirl
+      const bandCoord = wy * bands + turbulence * 1.7 * fbm2(noise, wx, wy * 2.0, 4, 8, 0.5, 0.35);
+      let t = 0.5 + 0.5 * Math.sin(bandCoord * Math.PI);
+      // fine shimmer detail advected along the bands
+      const det = fbm2(noise, wx * 1.5, wy * 6.0, 3, 12, 0.5, 0.4);
+      t += (det - 0.5) * 0.5 * shimmer * (0.4 + 0.6 * Math.abs(Math.sin(bandCoord * Math.PI)));
+      let c = ramp(stops, Math.min(1, Math.max(0, t)));
+      // oval storm with spiral structure
+      let du = u - su; du -= Math.round(du); // wrap to [-0.5, 0.5]
+      const dv = v - sv;
+      const sr = Math.sqrt(du * du * 4.4 + dv * dv * 16);
+      if (sr < stormSize) {
+        const k = 1 - sr / stormSize;
+        const ang = Math.atan2(dv * 3.2, du * 1.3);
+        // noise-modulated spiral so the storm never reads as a perfect galaxy
+        const mod = fbm2(noise, u * 3 + 1.4, v * 3 + 6.2, 3, 6, 0.5, 1);
+        const spiral = 0.5 + 0.5 * Math.sin(ang * 2 + sr * 46 + mod * 7);
+        let sc = ramp(stormStops, spiral * 0.7 + k * 0.3);
+        const mixK = smoothstep(0, 0.35, k);
+        c = [c[0] + (sc[0] - c[0]) * mixK, c[1] + (sc[1] - c[1]) * mixK, c[2] + (sc[2] - c[2]) * mixK];
+      }
+      // polar hood darkening
+      const pd = smoothstep(0.72, 1.0, lat) * 0.38;
+      c = [c[0] * (1 - pd), c[1] * (1 - pd * 0.9), c[2] * (1 - pd * 0.7)];
+      c = shiftHue(c, hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Crater field shared by the rocky moon's albedo and bump maps.
+function rockyCraters(opts) {
+  const { seed, width, height, density, size } = opts;
+  const { mulberry32 } = PlanetNoisePrelude();
+  const rand = mulberry32(seed * 104729 + 7);
+  const n = Math.round(density);
+  const list = [];
+  for (let i = 0; i < n; i++) {
+    const r = (6 + Math.pow(rand(), 2.2) * 52) * size * (width / 1024);
+    const x = rand() * width, y = (0.06 + rand() * 0.88) * height;
+    // reject overlapping placements so craters don't chain into rings
+    let ok = true;
+    for (const o of list) {
+      const dx = x - o.x, dy = y - o.y;
+      if (dx * dx + dy * dy < Math.pow((r + o.r) * 0.85, 2)) { ok = false; break; }
+    }
+    if (ok) list.push({ x, y, r });
+  }
+  return list;
+}
+function drawCraters(cx, craters, mode) {
+  for (const c of craters) {
+    const g = cx.createRadialGradient(c.x, c.y, c.r * 0.1, c.x, c.y, c.r);
+    if (mode === 'alb') {
+      g.addColorStop(0.00, 'rgba(24,20,16,0.62)');   // shadowed floor
+      g.addColorStop(0.60, 'rgba(48,42,35,0.38)');
+      g.addColorStop(0.78, 'rgba(196,184,164,0.26)'); // fresh rim, subtle
+      g.addColorStop(0.90, 'rgba(110,100,86,0.10)');
+      g.addColorStop(1.00, 'rgba(0,0,0,0)');
+    } else {
+      g.addColorStop(0.00, 'rgba(0,0,0,0.55)');
+      g.addColorStop(0.60, 'rgba(0,0,0,0.28)');
+      g.addColorStop(0.78, 'rgba(255,255,255,0.55)');
+      g.addColorStop(0.90, 'rgba(255,255,255,0.12)');
+      g.addColorStop(1.00, 'rgba(0,0,0,0)');
+    }
+    cx.fillStyle = g;
+    cx.beginPath(); cx.arc(c.x, c.y, c.r, 0, 6.2832); cx.fill();
+  }
+}
+
+// Rocky moon: fbm regolith mottle + cratered albedo and matching bump.
+function makeRockyMoonTexture(opts = {}) {
+  const { seed = 11, width = 1024, height = 512, density = 120, size = 1, detail = 0.6, hueShift = 0 } = opts;
+  const { makeNoise2D, fbm2, shiftHue } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x51ab3d);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const m = fbm2(noise, u, v, 5, 6, 0.5, 0.9);
+      const mare = fbm2(noise, u + 9.2, v + 4.4, 3, 3, 0.5, 0.9); // dark basins
+      let g = 0.53 + (m - 0.5) * 0.34 * detail;
+      g -= smoothstepLocal(0.55, 0.75, -mare) * 0.14;
+      const c = shiftHue([g * 1.02, g * 0.96, g * 0.88], hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  drawCraters(cx, rockyCraters({ seed, width, height, density, size }), 'alb');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+function makeRockyMoonBump(opts = {}) {
+  const { seed = 11, width = 1024, height = 512, density = 120, size = 1, detail = 0.6 } = opts;
+  const { makeNoise2D, fbm2 } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x51ab3d);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const m = fbm2(noise, u, v, 5, 6, 0.5, 0.9);
+      const g = 128 + (m - 0.5) * 40 * detail;
+      const i = (y * width + x) * 4;
+      d[i] = g; d[i + 1] = g; d[i + 2] = g; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  drawCraters(cx, rockyCraters({ seed, width, height, density, size }), 'bump');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}
+// tiny local smoothstep (avoids pulling the prelude in for one use)
+function smoothstepLocal(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+// Rust desert: broad ochre bands, stretched canyon streaks, big spiral storm.
+function makeRustWorldTexture(opts = {}) {
+  const { seed = 23, width = 1024, height = 512, bands = 5, streaks = 0.5, stormSize = 0.6, hueShift = 0 } = opts;
+  const { makeNoise2D, fbm2, ridged2, shiftHue, ramp, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x77e21);
+  const stops = [
+    [0.00, [0.33, 0.17, 0.10]], [0.35, [0.52, 0.29, 0.16]],
+    [0.65, [0.70, 0.46, 0.27]], [1.00, [0.84, 0.68, 0.49]],
+  ];
+  const su = 0.62, sv = 0.42;
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const wx = u + 0.16 * fbm2(noise, u + 2.2, v + 6.1, 2, 4, 0.5, 0.5);
+      const wy = v + 0.12 * fbm2(noise, u - 4.7, v + 0.9, 2, 4, 0.5, 0.5);
+      const bandCoord = wy * bands + 1.1 * fbm2(noise, wx, wy * 1.6, 4, 6, 0.5, 0.3);
+      let t = 0.5 + 0.5 * Math.sin(bandCoord * Math.PI);
+      // canyon streaks: ridged noise stretched hard along latitude lines
+      // streaks: low x-frequency, high y-frequency → long horizontal canyons
+      const st = ridged2(noise, u + 0.7, v + 2.2, 3, 3, 0.5, 3.0);
+      const st2 = ridged2(noise, u + 5.5, v + 8.8, 3, 6, 0.5, 3.5);
+      const dark = smoothstep(0.62, 0.9, st) * 0.4 * streaks
+                 + smoothstep(0.74, 0.95, st2) * 0.25 * streaks;
+      t -= dark;
+      let c = ramp(stops, Math.min(1, Math.max(0, t)));
+      // storm
+      let du = u - su; du -= Math.round(du);
+      const dv = v - sv;
+      const sr = Math.sqrt(du * du * 3.2 + dv * dv * 10);
+      if (sr < stormSize) {
+        const k = 1 - sr / stormSize;
+        const ang = Math.atan2(dv * 2.6, du * 1.1);
+        const mod = fbm2(noise, u * 2.6 + 4.4, v * 2.6 + 0.8, 3, 5, 0.5, 1);
+        const spiral = 0.5 + 0.5 * Math.sin(ang * 2 + sr * 34 + mod * 6);
+        const sc = ramp(stops, 0.75 - spiral * 0.45);
+        const mixK = smoothstep(0, 0.4, k);
+        c = [c[0] + (sc[0] - c[0]) * mixK, c[1] + (sc[1] - c[1]) * mixK, c[2] + (sc[2] - c[2]) * mixK];
+      }
+      c = shiftHue(c, hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Rust relief: the albedo's own warped band field and canyon ridges read as
+// height — bands swell gently, canyons carve as grooves, the storm sits in a
+// bowl with spiral ridges. Keeps bump locked to the colour so light and
+// albedo agree on where the terrain is. (Developed in planet-lab.html.)
+function makeRustBump(opts = {}) {
+  const { seed = 23, width = 1024, height = 512, bands = 5, streaks = 0.5, stormSize = 0.6 } = opts;
+  const { makeNoise2D, fbm2, ridged2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x77e21);
+  const su = 0.62, sv = 0.42;
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const wx = u + 0.16 * fbm2(noise, u + 2.2, v + 6.1, 2, 4, 0.5, 0.5);
+      const wy = v + 0.12 * fbm2(noise, u - 4.7, v + 0.9, 2, 4, 0.5, 0.5);
+      const bandCoord = wy * bands + 1.1 * fbm2(noise, wx, wy * 1.6, 4, 6, 0.5, 0.3);
+      const band = 0.5 + 0.5 * Math.sin(bandCoord * Math.PI);
+      let h = 0.5 + (band - 0.5) * 0.3;
+      // canyon streaks: same ridged fields the albedo darkens, carved deeper
+      const st = ridged2(noise, u + 0.7, v + 2.2, 3, 3, 0.5, 3.0);
+      const st2 = ridged2(noise, u + 5.5, v + 8.8, 3, 6, 0.5, 3.5);
+      const dark = smoothstep(0.62, 0.9, st) * 0.4 * streaks
+                 + smoothstep(0.74, 0.95, st2) * 0.25 * streaks;
+      h -= dark * 1.2;
+      let du = u - su; du -= Math.round(du);
+      const dv = v - sv;
+      const sr = Math.sqrt(du * du * 3.2 + dv * dv * 10);
+      if (sr < stormSize) {
+        const k = 1 - sr / stormSize;
+        const ang = Math.atan2(dv * 2.6, du * 1.1);
+        h -= k * 0.22;
+        h += Math.sin(ang * 2 + sr * 34) * k * 0.05;
+      }
+      const g = Math.min(255, Math.max(0, 128 + (h - 0.5) * 200));
+      const i = (y * width + x) * 4;
+      d[i] = g; d[i + 1] = g; d[i + 2] = g; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ice world: pale mottled shell with thin branching crack networks.
+function makeIceWorldTexture(opts = {}) {
+  const { seed = 37, width = 1024, height = 512, density = 0.55, thin = 0.5, mottle = 0.5, hueShift = 0 } = opts;
+  const { makeNoise2D, fbm2, ridged2, shiftHue, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x2f9d);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  const crackW = 0.05 + (1 - thin) * 0.07;  // vein half-width
+  const crackF = 5 + density * 6;           // crossing density
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const m = fbm2(noise, u, v, 4, 5, 0.5, 0.8);
+      let c = [0.76 + (m - 0.5) * 0.22 * mottle,
+               0.82 + (m - 0.5) * 0.18 * mottle,
+               0.88 + (m - 0.5) * 0.14 * mottle];
+      // blue-tinged patches
+      const b = fbm2(noise, u + 6.3, v + 2.8, 3, 3, 0.5, 0.8) * 0.5 + 0.5;
+      const bk = smoothstep(0.55, 0.8, b) * 0.18;
+      c = [c[0] - bk * 0.18, c[1] - bk * 0.05, c[2] + bk * 0.08];
+      // crack veins: thin branching lines along the zero crossings of
+      // domain-warped fbm — a connected network, not isolated blobs
+      const wu2 = u + 0.25 * fbm2(noise, u + 4.2, v + 1.9, 3, 5, 0.5, 0.8);
+      const wv2 = v + 0.25 * fbm2(noise, u - 3.3, v + 7.1, 3, 5, 0.5, 0.8);
+      const nb = Math.abs(fbm2(noise, wu2, wv2, 4, crackF, 0.5, 0.8));
+      const crack = 1 - smoothstep(0, crackW, nb);
+      const halo = Math.min(1, Math.max(0, (1 - smoothstep(0, crackW * 3, nb)) - crack));
+      c = [c[0] + halo * 0.06 - crack * 0.34,
+           c[1] + halo * 0.06 - crack * 0.24,
+           c[2] + halo * 0.06 - crack * 0.12];
+      c = shiftHue(c, hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = Math.min(1, Math.max(0, c[0])) * 255;
+      d[i + 1] = Math.min(1, Math.max(0, c[1])) * 255;
+      d[i + 2] = Math.min(1, Math.max(0, c[2])) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ice relief: shell mottle as gentle swell and the crack veins as grooves —
+// the same domain-warped zero-crossing field the albedo darkens, so every
+// dark vein in the colour map reads as a fissure catching low light.
+// (Developed in planet-lab.html.)
+function makeIceBump(opts = {}) {
+  const { seed = 37, width = 1024, height = 512, density = 0.55, thin = 0.5, mottle = 0.5 } = opts;
+  const { makeNoise2D, fbm2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x2f9d);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  const crackW = 0.05 + (1 - thin) * 0.07;
+  const crackF = 5 + density * 6;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const m = fbm2(noise, u, v, 4, 5, 0.5, 0.8);
+      let h = 0.5 + (m - 0.5) * 0.4 * (0.4 + mottle * 0.6);
+      const wu2 = u + 0.25 * fbm2(noise, u + 4.2, v + 1.9, 3, 5, 0.5, 0.8);
+      const wv2 = v + 0.25 * fbm2(noise, u - 3.3, v + 7.1, 3, 5, 0.5, 0.8);
+      const nb = Math.abs(fbm2(noise, wu2, wv2, 4, crackF, 0.5, 0.8));
+      const crack = 1 - smoothstep(0, crackW, nb);
+      h -= crack * 0.6;
+      const g = Math.min(255, Math.max(0, 128 + (h - 0.5) * 200));
+      const i = (y * width + x) * 4;
+      d[i] = g; d[i + 1] = g; d[i + 2] = g; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ocean world: fbm-thresholded continents with coastal shallows.
+function makeOceanTexture(opts = {}) {
+  const { seed = 51, width = 1024, height = 512, seaLevel = 0.50, hueShift = 0 } = opts;
+  const { makeNoise2D, fbm2, shiftHue, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x4411);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const lat = Math.abs(v - 0.5) * 2;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      // fbm2 is signed (~[-1,1]); remap to [0,1] for thresholding
+      const c0 = fbm2(noise, u, v, 5, 4, 0.5, 0.85) * 0.5 + 0.5;
+      const det = fbm2(noise, u + 7.7, v + 1.3, 3, 10, 0.5, 0.8);
+      let c;
+      if (c0 < seaLevel) {
+        // ocean: depth-graded blue, narrow teal shallows at the coast
+        const depth = smoothstep(seaLevel - 0.06, seaLevel, c0);
+        c = [0.045 + depth * 0.08, 0.14 + depth * 0.22, 0.26 + depth * 0.16];
+        c[0] += (det - 0.5) * 0.02;
+      } else {
+        // land: green lowlands → brown highlands, polar ice caps
+        const e = smoothstep(seaLevel, seaLevel + 0.22, c0);
+        c = [0.20 + e * 0.24, 0.32 + e * 0.05, 0.15 + e * 0.12];
+        c[0] += (det - 0.5) * 0.06; c[1] += (det - 0.5) * 0.05; c[2] += (det - 0.5) * 0.04;
+        const ice = smoothstep(0.82, 0.95, lat + e * 0.1);
+        c = [c[0] + ice * 0.6, c[1] + ice * 0.62, c[2] + ice * 0.66];
+      }
+      c = shiftHue(c, hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = Math.min(1, Math.max(0, c[0])) * 255;
+      d[i + 1] = Math.min(1, Math.max(0, c[1])) * 255;
+      d[i + 2] = Math.min(1, Math.max(0, c[2])) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ocean relief: the continent field itself becomes height — coasts rise off
+// the shelf, highlands mass up, ridged noise raises ranges on the high
+// ground; open ocean stays flat so only land catches the light.
+// (Developed in planet-lab.html.)
+function makeOceanBump(opts = {}) {
+  const { seed = 51, width = 1024, height = 512, seaLevel = 0.50 } = opts;
+  const { makeNoise2D, fbm2, ridged2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x4411);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const c0 = fbm2(noise, u, v, 5, 4, 0.5, 0.85) * 0.5 + 0.5;
+      const det = fbm2(noise, u + 7.7, v + 1.3, 3, 10, 0.5, 0.8);
+      let h = 0.5 + (det - 0.5) * 0.02; // open ocean: flat swell
+      if (c0 >= seaLevel) {
+        const e = smoothstep(seaLevel, seaLevel + 0.22, c0);
+        const rg = ridged2(noise, u + 3.1, v + 9.4, 3, 8, 0.5, 1.2);
+        h = 0.56 + e * 0.30 + rg * e * 0.22 + (det - 0.5) * 0.08;
+      }
+      const g = Math.min(255, Math.max(0, 128 + (h - 0.5) * 200));
+      const i = (y * width + x) * 4;
+      d[i] = g; d[i + 1] = g; d[i + 2] = g; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ocean clouds: domain-warped fbm with swirl, written with an alpha channel.
+function makeOceanClouds(opts = {}) {
+  const { seed = 51, width = 1024, height = 512, coverage = 0.5, swirl = 0.6 } = opts;
+  const { makeNoise2D, fbm2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x9c17);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  const thr = 0.60 - coverage * 0.22;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const lat = Math.abs(v - 0.5) * 2;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const wx = u + swirl * 0.4 * fbm2(noise, u + 2.9, v + 8.2, 3, 4, 0.5, 0.6);
+      const wy = v + swirl * 0.3 * fbm2(noise, u - 6.4, v + 3.6, 3, 4, 0.5, 0.6);
+      const cl = fbm2(noise, wx, wy, 5, 5, 0.55, 0.8) * 0.5 + 0.5;
+      const env = 0.55 + 0.45 * Math.cos(lat * Math.PI * 1.5); // ITCZ-ish bands
+      const a = smoothstep(thr, thr + 0.16, cl) * env;
+      const i = (y * width + x) * 4;
+      d[i] = 250; d[i + 1] = 252; d[i + 2] = 255;
+      d[i + 3] = Math.min(1, Math.max(0, a)) * 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Additive fresnel atmosphere rim shell (BackSide). Adopted by the game.
+function makeAtmosphere(radius, color, intensity = 0.9, power = 3.0) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      glowColor: { value: new THREE.Color(color) },
+      intensity: { value: intensity },
+      power: { value: power },
+    },
+    vertexShader: `
+      varying vec3 vN; varying vec3 vP;
+      void main() {
+        vN = normalize(normalMatrix * normal);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vP = mv.xyz;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform vec3 glowColor; uniform float intensity; uniform float power;
+      varying vec3 vN; varying vec3 vP;
+      void main() {
+        vec3 V = normalize(-vP);
+        float f = pow(1.0 - abs(dot(normalize(vN), V)), power);
+        gl_FragColor = vec4(glowColor * f * intensity, f * intensity);
+      }`,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  });
+  return new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 32), mat);
+}
+
+const spinners = [];
+function planetTex(t) { t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy()); return t; }
+// asteroid hazard: rock centres captured at build time (belt rocks live in
+// beltGroup space, free drifters in world space); the belts are a real danger
+const hazardRocks = [];
+let hazardBelt = null, hazardCool = 0;
+// ---------------- planet ----------------
+const planetRefs = {};
+{
+  // ice world: pale shell with thin branching crack veins
+  const planet = new THREE.Mesh(
+    new THREE.SphereGeometry(150, 48, 32),
+    new THREE.MeshStandardMaterial({
+      map: planetTex(makeIceWorldTexture({ seed: 4, density: 0.75, thin: 0.55, mottle: 0.6 })),
+      bumpMap: planetTex(makeIceBump({ seed: 4, density: 0.75, thin: 0.55, mottle: 0.6 })),
+      bumpScale: 0.05, roughness: 0.7, metalness: 0,
+    })
+  );
+  planet.position.set(-520, 60, -780);
+  scene.add(planet);
+  planetRefs.ice = planet;
+  spinners.push({ m: planet, s: 0.004 });
+  const atmo = makeAtmosphere(150 * 1.045, 0x9fc4d8, 0.5);
+  atmo.position.copy(planet.position);
+  scene.add(atmo);
+
+  // second planet (rust world), its moon, and an asteroid belt around it
+  // rust desert world: ochre bands, canyon streaks, spiral storm
+  const planet2 = new THREE.Mesh(
+    new THREE.SphereGeometry(70, 40, 28),
+    new THREE.MeshStandardMaterial({
+      map: planetTex(makeRustWorldTexture({ seed: 23, bands: 5, streaks: 0.75, stormSize: 0.5 })),
+      bumpMap: planetTex(makeRustBump({ seed: 23, bands: 5, streaks: 0.75, stormSize: 0.5 })),
+      bumpScale: 0.06, roughness: 0.95,
+    })
+  );
+  planet2.position.set(620, -120, -520);
+  scene.add(planet2);
+  planetRefs.rust = planet2;
+  const atmo2 = makeAtmosphere(70 * 1.05, 0xc08a62, 0.4);
+  atmo2.position.copy(planet2.position);
+  scene.add(atmo2);
+  // cratered moon with matching bump
+  const moon = new THREE.Mesh(
+    new THREE.SphereGeometry(16, 32, 24),
+    new THREE.MeshStandardMaterial({
+      map: planetTex(makeRockyMoonTexture({ seed: 11, density: 140 })),
+      bumpMap: planetTex(makeRockyMoonBump({ seed: 11, density: 140 })),
+      bumpScale: 0.4, roughness: 1,
+    })
+  );
+  moon.position.set(470, 30, -330);
+  scene.add(moon);
+  spinners.push({ m: planet2, s: 0.005 }, { m: moon, s: 0.01 });
+
+  // two more worlds: a ringed pale giant and a cloud-swirled ocean planet
+  // gas giant: turbulent warped bands with an oval storm and polar hood
+  const giant = new THREE.Mesh(
+    new THREE.SphereGeometry(110, 48, 32),
+    new THREE.MeshStandardMaterial({
+      map: planetTex(makeGasGiantTexture({ seed: 7, bands: 8, turbulence: 0.6, stormSize: 0.55 })),
+      roughness: 0.9,
+    })
+  );
+  giant.position.set(-700, 170, -620);
+  scene.add(giant);
+  spinners.push({ m: giant, s: 0.006 });
+  const atmo3 = makeAtmosphere(110 * 1.045, 0xd8b98a, 0.55);
+  atmo3.position.copy(giant.position);
+  scene.add(atmo3);
+
+  // ring system: concentric alpha bands, planar-mapped onto the ring geometry
+  const ringTex = (() => {
+    const cv = document.createElement('canvas');
+    cv.width = cv.height = 512;
+    const cx = cv.getContext('2d');
+    for (let r = 150; r < 250; r += 1 + Math.random() * 3) {
+      const a = 0.05 + Math.random() * 0.4 * (1 - Math.abs(r - 200) / 60);
+      cx.strokeStyle = `rgba(${210 + Math.random() * 30 | 0},${195 + Math.random() * 30 | 0},${165 + Math.random() * 30 | 0},${Math.max(0, a)})`;
+      cx.lineWidth = 1 + Math.random() * 2.5;
+      cx.beginPath();
+      cx.arc(256, 256, r, 0, Math.PI * 2);
+      cx.stroke();
+    }
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
+  const ring = new THREE.Mesh(
+    new THREE.RingGeometry(140, 240, 96),
+    new THREE.MeshStandardMaterial({
+      map: ringTex, side: THREE.DoubleSide, transparent: true,
+      roughness: 0.9, depthWrite: false,
+    })
+  );
+  ring.position.copy(giant.position);
+  ring.rotation.set(Math.PI / 2.3, 0.35, 0);
+  scene.add(ring);
+
+  // ocean world: thresholded continents, shallows, polar caps + cloud layer
+  const oceanTex = planetTex(makeOceanTexture({ seed: 51, seaLevel: 0.52 }));
+  // night-side city lights: cluster warm dots on the land pixels of the baked
+  // ocean map, then mask them to the dark hemisphere in the shader
+  const cityTex = (() => {
+    const src = oceanTex.image;
+    const w = src.width, h = src.height;
+    const img = src.getContext('2d').getImageData(0, 0, w, h).data;
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d');
+    cx.fillStyle = '#000';
+    cx.fillRect(0, 0, w, h);
+    const cand = [];
+    for (let y = 0; y < h; y += 2) {
+      for (let x = 0; x < w; x += 2) {
+        const i = (y * w + x) * 4;
+        if (img[i + 1] > img[i + 2] + 12 && img[i] > img[i + 2] - 10) cand.push([x, y]);
+      }
+    }
+    for (let c = 0; c < 260 && cand.length; c++) {
+      const [x, y] = cand[(Math.random() * cand.length) | 0];
+      const n = 2 + ((Math.random() * 3) | 0);
+      for (let k = 0; k < n; k++) {
+        // the bake is 1024x512 and the planet reads ~440 px wide from the
+        // park distance (~0.86 px per texture px): dots want a ~4 texture px
+        // halo to stay a visible speck, clusters wider than ~7 px merge
+        const px = x + (Math.random() - 0.5) * 7, py = y + (Math.random() - 0.5) * 4.5;
+        const rad = 1.4 + Math.random() * 0.8;
+        const g2 = cx.createRadialGradient(px, py, 0, px, py, rad * 1.6);
+        g2.addColorStop(0, 'rgba(255, 200, 120, 1)');
+        g2.addColorStop(0.45, 'rgba(255, 165, 75, 0.5)');
+        g2.addColorStop(1, 'rgba(255, 150, 60, 0)');
+        cx.fillStyle = g2;
+        cx.beginPath(); cx.arc(px, py, rad * 1.6, 0, 6.283); cx.fill();
+      }
+    }
+    return planetTex(new THREE.CanvasTexture(cv));
+  })();
+  // roughness map mirroring the water/land split of the ocean bake: the sun
+  // glints off oceans only, continents and ice stay matte
+  const roughTex = (() => {
+    const src = oceanTex.image;
+    const w = src.width, h = src.height;
+    const img = src.getContext('2d').getImageData(0, 0, w, h).data;
+    const cv = document.createElement('canvas');
+    cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d');
+    const out = cx.createImageData(w, h);
+    for (let i = 0; i < img.length; i += 4) {
+      const v = img[i + 2] > img[i + 1] + 8 ? 30 : 216;
+      out.data[i] = out.data[i + 1] = out.data[i + 2] = v;
+      out.data[i + 3] = 255;
+    }
+    cx.putImageData(out, 0, 0);
+    return planetTex(new THREE.CanvasTexture(cv));
+  })();
+  const oceanMat = new THREE.MeshStandardMaterial({
+    map: oceanTex, roughness: 1, roughnessMap: roughTex,
+    bumpMap: planetTex(makeOceanBump({ seed: 51, seaLevel: 0.52 })), bumpScale: 0.25,
+    emissiveMap: cityTex, emissive: 0xffffff, emissiveIntensity: 1.3,
+  });
+  planetRefs.oceanMat = oceanMat;
+  oceanMat.onBeforeCompile = (sh) => {
+    sh.fragmentShader = sh.fragmentShader.replace(
+      '#include <emissivemap_fragment>',
+      `#include <emissivemap_fragment>
+       #ifdef USE_EMISSIVEMAP
+         // cities only glow on the night hemisphere
+         float nightMask = 1.0 - smoothstep(-0.12, 0.08,
+           dot(normal, directionalLights[0].direction));
+         totalEmissiveRadiance *= nightMask;
+       #endif`
+    );
+  };
+  const ocean = new THREE.Mesh(new THREE.SphereGeometry(64, 48, 32), oceanMat);
+  ocean.position.set(330, 250, -880);
+  scene.add(ocean);
+  const clouds = new THREE.Mesh(
+    new THREE.SphereGeometry(64 * 1.02, 48, 32),
+    new THREE.MeshStandardMaterial({
+      map: planetTex(makeOceanClouds({ seed: 52, coverage: 0.55, swirl: 0.65 })),
+      transparent: true, depthWrite: false, roughness: 1,
+    })
+  );
+  clouds.position.copy(ocean.position);
+  scene.add(clouds);
+  spinners.push({ m: ocean, s: 0.006 }, { m: clouds, s: 0.011 });
+  const atmo4 = makeAtmosphere(64 * 1.05, 0x7fb4d8, 0.6);
+  atmo4.position.copy(ocean.position);
+  scene.add(atmo4);
+
+  // asteroid fields: two concentric belts with a density peak and gaps around
+  // the rust world, plus a loose cluster and free drifters in wide shells.
+  // Per-rock non-uniform scale, random rotation and grey-brown tint variation.
+  const gauss = () => (Math.random() + Math.random() + Math.random() - 1.5) / 1.5;
+  const rockGeo2 = new THREE.DodecahedronGeometry(1, 0);
+  const rockMat2 = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true });
+  const beltGroup = new THREE.Group();
+  beltGroup.position.copy(planet2.position);
+  beltGroup.rotation.x = 0.12;
+  scene.add(beltGroup);
+  const BELT_N = 480;
+  const beltMesh = new THREE.InstancedMesh(rockGeo2, rockMat2, BELT_N);
+  {
+    const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion();
+    const ee = new THREE.Euler(), vv = new THREE.Vector3(), ss = new THREE.Vector3();
+    const col = new THREE.Color();
+    for (let i = 0; i < BELT_N; i++) {
+      const inner = Math.random() < 0.65;
+      const r = inner ? 150 + gauss() * 30 : 230 + Math.random() * 80;
+      const a = Math.random() * Math.PI * 2;
+      vv.set(Math.cos(a) * r, gauss() * 13, Math.sin(a) * r);
+      qq.setFromEuler(ee.set(Math.random() * 3, Math.random() * 3, Math.random() * 3));
+      const s = 0.5 + Math.random() * 2.4;
+      ss.set(s * (0.7 + Math.random() * 0.6), s * (0.6 + Math.random() * 0.5), s * (0.7 + Math.random() * 0.6));
+      beltMesh.setMatrixAt(i, m4.compose(vv, qq, ss));
+      const g = 0.3 + Math.random() * 0.42;
+      beltMesh.setColorAt(i, col.setRGB(g, g * 0.95, g * 0.88));
+      hazardRocks.push({
+        p: vv.clone(), r: s * 0.85, belt: true,
+        q: qq.clone(), s: ss.clone(), i, mesh: beltMesh, hp: 2, hidden: false,
+      });
+    }
+    beltMesh.instanceColor.needsUpdate = true;
+  }
+  beltGroup.add(beltMesh);
+  hazardBelt = beltGroup;
+
+  const FREE_N = 210;
+  const freeMesh = new THREE.InstancedMesh(rockGeo2, rockMat2, FREE_N);
+  {
+    const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion();
+    const ee = new THREE.Euler(), vv = new THREE.Vector3(), ss = new THREE.Vector3();
+    const col = new THREE.Color();
+    for (let i = 0; i < FREE_N; i++) {
+      if (i < 90) {
+        // one loose cluster: a gaussian blob off in the dark
+        vv.set(-260 + gauss() * 55, 70 + gauss() * 40, 240 + gauss() * 55);
+      } else {
+        // free drifters: random directions in a wide shell
+        const u = Math.random() * 2 - 1;
+        const a = Math.random() * Math.PI * 2;
+        const s = Math.sqrt(1 - u * u);
+        const r = 320 + Math.random() * 430;
+        vv.set(Math.cos(a) * s * r, u * r * 0.5, Math.sin(a) * s * r);
+      }
+      qq.setFromEuler(ee.set(Math.random() * 3, Math.random() * 3, Math.random() * 3));
+      const sc = 0.4 + Math.random() * 2.0;
+      ss.set(sc * (0.7 + Math.random() * 0.6), sc * (0.6 + Math.random() * 0.5), sc * (0.7 + Math.random() * 0.6));
+      freeMesh.setMatrixAt(i, m4.compose(vv, qq, ss));
+      const g = 0.28 + Math.random() * 0.4;
+      freeMesh.setColorAt(i, col.setRGB(g, g * 0.94, g * 0.86));
+      hazardRocks.push({
+        p: vv.clone(), r: sc * 0.85, belt: false,
+        q: qq.clone(), s: ss.clone(), i, mesh: freeMesh, hp: 2, hidden: false,
+      });
+    }
+    freeMesh.instanceColor.needsUpdate = true;
+  }
+  scene.add(freeMesh);
+  window.__belts = { beltGroup };
+}
+
+// ---------------- hull texture (procedural panels) ----------------
+function hullTexture() {
+  // 2048²: at 512 the panels turned to mush on the fuselage
+  const S = 2048;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = S;
+  const cx = cv.getContext('2d');
+  cx.fillStyle = '#b4b9bf';
+  cx.fillRect(0, 0, S, S);
+  // panel seams
+  cx.strokeStyle = 'rgba(90, 98, 108, 0.55)';
+  cx.lineWidth = 4;
+  for (let y = 128; y < S; y += 256) {
+    cx.beginPath(); cx.moveTo(0, y); cx.lineTo(S, y); cx.stroke();
+  }
+  for (let x = 0; x < S; x += 512) {
+    cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, S); cx.stroke();
+  }
+  // sub-panels + rivets
+  cx.strokeStyle = 'rgba(120, 128, 138, 0.35)';
+  cx.lineWidth = 2;
+  for (let i = 0; i < 240; i++) {
+    const x = Math.random() * S, y = Math.random() * S;
+    cx.strokeRect(x, y, 72 + Math.random() * 240, 40 + Math.random() * 104);
+  }
+  cx.fillStyle = 'rgba(70, 78, 88, 0.5)';
+  for (let i = 0; i < 1000; i++) {
+    cx.fillRect(Math.random() * S, Math.random() * S, 4, 4);
+  }
+  // weathering
+  for (let i = 0; i < 900; i++) {
+    cx.fillStyle = `rgba(60, 66, 74, ${0.02 + Math.random() * 0.05})`;
+    cx.fillRect(Math.random() * S, Math.random() * S, 24 + Math.random() * 160, 8 + Math.random() * 32);
+  }
+  // squadron stripe
+  cx.fillStyle = 'rgba(168, 62, 52, 0.85)';
+  cx.fillRect(0, 832, S, 88);
+  cx.fillStyle = 'rgba(168, 62, 52, 0.4)';
+  cx.fillRect(0, 936, S, 24);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+  return t;
+}
+const hullTex = hullTexture();
+const hullMat = new THREE.MeshStandardMaterial({
+  map: hullTex, color: 0xd8dce0, roughness: 0.55, metalness: 0.35,
+  bumpMap: hullTex, bumpScale: 0.6,   // panel seams catch light as relief
+});
+const darkMat = new THREE.MeshStandardMaterial({ color: 0x3c424a, roughness: 0.7, metalness: 0.4 });
+const canopyMat = new THREE.MeshStandardMaterial({
+  color: 0x18262e, roughness: 0.15, metalness: 0.6,
+  emissive: 0x0d2b33, emissiveIntensity: 0.6,
+});
+// HDR color (>1) so the bloom pass picks the engines up and nothing else does
+const glowMat = new THREE.MeshBasicMaterial({
+  color: new THREE.Color(1.05, 1.6, 2.3), transparent: true, opacity: 0.9,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+});
+const exhaustMat = new THREE.MeshBasicMaterial({
+  color: new THREE.Color(0.9, 1.5, 2.4), transparent: true, opacity: 0,
+  blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+});
+
+// ---------------- X-wing geometry (hand-built) ----------------
+function mirrorGeoX(g) {
+  const m = g.clone();
+  const p = m.attributes.position;
+  for (let i = 0; i < p.count; i++) p.setX(i, -p.getX(i));
+  const idx = m.index.array;
+  for (let i = 0; i < idx.length; i += 3) {
+    const t = idx[i]; idx[i] = idx[i + 2]; idx[i + 2] = t;
+  }
+  p.needsUpdate = true; m.index.needsUpdate = true;
+  m.computeVertexNormals();
+  return m;
+}
+
+function wingGeometry() {
+  // planform in local +X: root at x=0, tip at x=2.6
+  const g = new THREE.BoxGeometry(2.6, 0.07, 1.25, 8, 1, 4);
+  g.translate(1.3, 0, 0);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i);
+    const t = x / 2.6;                       // 0 root → 1 tip
+    p.setZ(i, p.getZ(i) * (1 - 0.42 * t) - 0.4 * t);   // taper + sweep
+    p.setY(i, p.getY(i) * (1 - 0.3 * t));
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function buildXWing() {
+  const ship = new THREE.Group();
+  const hull = new THREE.Group();          // rolls for banking
+  ship.add(hull);
+
+  // fuselage: nose → tail along +Z (forward = +Z)
+  const nose = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.30, 1.7, 28), hullMat);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.z = 1.55;
+  hull.add(nose);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.10, 0.5, 24), darkMat);
+  tip.rotation.x = Math.PI / 2;
+  tip.position.z = 2.6;
+  hull.add(tip);
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.30, 0.44, 2.6, 32), hullMat);
+  body.rotation.x = Math.PI / 2;
+  body.position.z = -0.15;
+  hull.add(body);
+  const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.36, 1.1, 32), hullMat);
+  tail.rotation.x = Math.PI / 2;
+  tail.position.z = -1.95;
+  hull.add(tail);
+
+  // cockpit canopy
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.30, 32, 24), canopyMat);
+  canopy.scale.set(0.9, 0.72, 1.7);
+  canopy.position.set(0, 0.30, 0.55);
+  hull.add(canopy);
+  const canopyFrame = new THREE.Mesh(new THREE.TorusGeometry(0.30, 0.035, 12, 32, Math.PI), darkMat);
+  canopyFrame.rotation.y = Math.PI / 2;
+  canopyFrame.rotation.z = Math.PI / 2;
+  canopyFrame.position.set(0, 0.30, 0.55);
+  hull.add(canopyFrame);
+
+  // dorsal spine detail
+  const spine = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.10, 1.5), darkMat);
+  spine.position.set(0, 0.40, -0.7);
+  hull.add(spine);
+
+  // wings in S-foil attack position + cannons at the tips
+  const wingR = wingGeometry();
+  const wingL = mirrorGeoX(wingR);
+  const cannonGeo = new THREE.CylinderGeometry(0.045, 0.06, 2.3, 14);
+  cannonGeo.rotateX(Math.PI / 2);
+  const cannonTipGeo = new THREE.CylinderGeometry(0.075, 0.05, 0.35, 14);
+  cannonTipGeo.rotateX(Math.PI / 2);
+  const mounts = [
+    { geo: wingR, x: 0.40, y: 0.30, roll: 0.42 },   // upper right
+    { geo: wingR, x: 0.40, y: -0.30, roll: -0.42 }, // lower right
+    { geo: wingL, x: -0.40, y: 0.30, roll: -0.42 }, // upper left
+    { geo: wingL, x: -0.40, y: -0.30, roll: 0.42 }, // lower left
+  ];
+  const wingMounts = [];
+  for (const m of mounts) {
+    const grp = new THREE.Group();
+    grp.position.set(m.x, m.y, -0.55);
+    grp.rotation.z = m.roll;
+    wingMounts.push({ grp, sign: Math.sign(m.roll) });
+    const wing = new THREE.Mesh(m.geo, hullMat);
+    grp.add(wing);
+    const cannon = new THREE.Mesh(cannonGeo, darkMat);
+    cannon.position.set(2.30, 0.02, 0.55);
+    grp.add(cannon);
+    const ct = new THREE.Mesh(cannonTipGeo, darkMat);
+    ct.position.set(2.30, 0.02, 1.75);
+    grp.add(ct);
+    hull.add(grp);
+  }
+
+  // engines + glow discs + exhaust plumes
+  const engines = [];
+  const exhausts = [];
+  const plumeGeo = new THREE.ConeGeometry(0.15, 1.7, 20, 1, true);
+  plumeGeo.rotateX(-Math.PI / 2);   // tip trails behind the nozzle
+  for (const [ex, ey] of [[0.52, 0.40], [-0.52, 0.40], [0.52, -0.40], [-0.52, -0.40]]) {
+    const pod = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.24, 1.5, 28), hullMat);
+    pod.rotation.x = Math.PI / 2;
+    pod.position.set(ex, ey, -1.75);
+    hull.add(pod);
+    const intake = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, 0.12, 28), darkMat);
+    intake.rotation.x = Math.PI / 2;
+    intake.position.set(ex, ey, -1.02);
+    hull.add(intake);
+    const glow = new THREE.Mesh(new THREE.CircleGeometry(0.13, 28), glowMat.clone());
+    glow.position.set(ex, ey, -2.52);
+    glow.rotation.y = Math.PI;
+    hull.add(glow);
+    engines.push(glow);
+    const plume = new THREE.Mesh(plumeGeo, exhaustMat.clone());
+    plume.position.set(ex, ey, -3.35);
+    hull.add(plume);
+    exhausts.push(plume);
+  }
+
+  // wingtip vapor: additive cones that fade in under hard turns at speed, so
+  // the ship's G-load reads on the silhouette
+  const vaporGeo = new THREE.ConeGeometry(0.3, 1.8, 10, 1, true);
+  vaporGeo.rotateX(-Math.PI / 2);   // tip trails behind the wingtip
+  const vapors = [];
+  for (const s of [-1, 1]) {
+    const v = new THREE.Mesh(vaporGeo, new THREE.MeshBasicMaterial({
+      color: 0xcfe4de, transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false,
+    }));
+    v.position.set(s * 4.0, 0, -1.4);
+    hull.add(v);
+    vapors.push(v);
+  }
+
+  return { ship, hull, engines, exhausts, wingMounts, vapors };
+}
+
+const { ship, hull, engines, exhausts, wingMounts, vapors } = buildXWing();
+ship.position.set(0, 0, 0);
+scene.add(ship);
+
+// ---------------- post: bloom only on emitters ----------------
+// multisampled half-float target: the composer bypasses the canvas's own
+// antialias flag, so MSAA has to come from the render target
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(
+  innerWidth, innerHeight, { samples: 4, type: THREE.HalfFloatType }));
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(
+  new THREE.Vector2(innerWidth, innerHeight), 0.32, 0.4, 1.0);
+composer.addPass(bloom);
+// quality settings: bloom can be cut for weak GPUs and the render scale drops
+// a notch; both live on the pause plate and persist across runs
+const BASE_RES = Math.min(window.devicePixelRatio, 2);
+const RES_STEPS = [1, 0.75, 0.5];
+let qualResIdx = 0;
+function applyRes() {
+  const r = BASE_RES * RES_STEPS[qualResIdx];
+  renderer.setPixelRatio(r);
+  composer.setPixelRatio(r);
+  composer.setSize(innerWidth, innerHeight);
+}
+// filmic grade: cool shadows / warm highlights, gentle vignette, fine grain
+const GradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uVig: { value: 0.30 },
+    uGrain: { value: 0.022 },
+    uTime: { value: 0 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `
+    uniform sampler2D tDiffuse;
+    uniform float uVig; uniform float uGrain; uniform float uTime;
+    varying vec2 vUv;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    void main() {
+      vec4 c = texture2D(tDiffuse, vUv);
+      float l = dot(c.rgb, vec3(0.299, 0.587, 0.114));
+      c.rgb += vec3(-0.012, 0.004, 0.020) * (1.0 - l) + vec3(0.018, 0.008, -0.010) * l;
+      vec2 d = vUv - 0.5;
+      c.rgb *= 1.0 - uVig * smoothstep(0.35, 0.95, length(d) * 1.414);
+      c.rgb += (hash(vUv * vec2(1920.0, 1080.0) + fract(uTime)) - 0.5) * uGrain;
+      gl_FragColor = c;
+    }`,
+};
+const gradePass = new ShaderPass(GradeShader);
+composer.addPass(gradePass);
+composer.addPass(new OutputPass());
+
+// ---------------- flight model ----------------
+const flight = {
+  throttle: 0.45,
+  pitch: 0, yaw: 0,
+  bank: 0,
+  fold: 0.42,          // current S-foil opening, radians per side
+  quat: new THREE.Quaternion(),
+};
+const keys = {};
+let autoOn = AUTO;
+addEventListener('keydown', (e) => {
+  keys[e.code] = true;
+  if (e.code === 'KeyP') autoOn = !autoOn;   // autopilot moved off A (A/D now turn)
+  if (e.code === 'Escape') {
+    paused = !paused;
+    document.getElementById('pause').classList.toggle('show', paused);
+    if (paused) fillPauseStats();
+  }
+  if (upgradeShown) {
+    if (e.code === 'Digit1') pickUpgrade(0);
+    else if (e.code === 'Digit2') pickUpgrade(1);
+    else if (e.code === 'Digit3') pickUpgrade(2);
+  }
+  // photo mode: strip every piece of chrome for clean frames
+  if (e.code === 'KeyH' && !e.repeat) document.body.classList.toggle('photo');
+  // countermeasures: drop a flare decoy
+  if (e.code === 'KeyF' && !e.repeat) releaseFlare();
+  // fresh run from anywhere
+  if (e.code === 'KeyR' && !e.repeat) resetRun();
+});
+document.getElementById('pRes').addEventListener('click', () => {
+  paused = false;
+  document.getElementById('pause').classList.remove('show');
+});
+document.getElementById('pRe').addEventListener('click', () => resetRun());
+document.getElementById('qBloom').addEventListener('click', () => {
+  bloom.enabled = !bloom.enabled;
+  document.getElementById('qBloom').textContent = bloom.enabled ? 'BLOOM ON' : 'BLOOM OFF';
+});
+document.getElementById('qRes').addEventListener('click', () => {
+  qualResIdx = (qualResIdx + 1) % RES_STEPS.length;
+  applyRes();
+  document.getElementById('qRes').textContent =
+    'RES ' + Math.round(RES_STEPS[qualResIdx] * 100) + '%';
+});
+addEventListener('keyup', (e) => { keys[e.code] = false; });
+
+// pointer-locked mouse flight: movement steers the ship directly
+let locked = false;
+let mYaw = 0, mPitch = 0;
+document.addEventListener('pointerlockchange', () => {
+  locked = document.pointerLockElement === renderer.domElement;
+  document.body.classList.toggle('locked', locked);
+});
+addEventListener('mousemove', (e) => {
+  if (!locked) return;
+  mYaw += e.movementX * 0.0021;
+  mPitch += e.movementY * 0.0021;
+});
+
+// drag-to-look (while unlocked): chase-camera offset only
+let lookX = 0, lookY = 0, dragging = false, lastX = 0, lastY = 0;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+});
+addEventListener('pointermove', (e) => {
+  if (!dragging || locked) return;
+  lookX = THREE.MathUtils.clamp(lookX - (e.clientX - lastX) * 0.004, -1.2, 1.2);
+  lookY = THREE.MathUtils.clamp(lookY - (e.clientY - lastY) * 0.004, -0.7, 0.7);
+  lastX = e.clientX; lastY = e.clientY;
+});
+const clock = new THREE.Clock();
+const fwd = new THREE.Vector3();
+const upV = new THREE.Vector3();
+const tmpQ = new THREE.Quaternion();
+const tmpV = new THREE.Vector3();
+
+let boostE = 1;
+const prevQ = new THREE.Quaternion();
+const qTmp = new THREE.Quaternion();
+let yawRate = 0;
+function stepFlight(dt, t) {
+  // throttle
+  if (!autoOn) {
+    if (keys['KeyW']) flight.throttle += dt * 0.5;
+    if (keys['KeyS']) flight.throttle -= dt * 0.5;
+    flight.throttle = THREE.MathUtils.clamp(flight.throttle, 0, 1);
+  } else {
+    flight.throttle = 0.55 + 0.2 * Math.sin(t * 0.4);
+  }
+  // boost burns a meter and only engages while it has charge, so it's a
+  // decision (punch through, or save it for the next pincer) not a held key
+  const boostKey = keys['ShiftLeft'] || keys['ShiftRight'];
+  const boost = boostKey && boostE > 0.02;
+  if (boost) boostE = Math.max(0, boostE - dt * 0.34);
+  else boostE = Math.min(upgrades.boostMax, boostE + dt * 0.16);
+  // battle damage costs engine power: a battered hull tops out slower, so the
+  // hull bar matters in flight and not only on the death screen
+  const dmgMul = 0.65 + 0.35 * (integrity / 100);
+  const speed = (6 + flight.throttle * 46) * (boost ? 2.1 : 1) * dmgMul;
+
+  // attitude
+  let pIn = 0, yIn = 0, rIn = 0;
+  if (!autoOn) {
+    if (keys['ArrowUp']) pIn += 1;
+    if (keys['ArrowDown']) pIn -= 1;
+    if (keys['ArrowLeft'] || keys['KeyA']) yIn += 1;
+    if (keys['ArrowRight'] || keys['KeyD']) yIn -= 1;
+    if (keys['KeyQ']) rIn += 1;
+    if (keys['KeyE']) rIn -= 1;
+    // pointer-locked mouse: movement accumulates into turn rates for this frame
+    const dtc = Math.max(dt, 0.001);
+    yIn += THREE.MathUtils.clamp(-mYaw / dtc * 0.6, -1.4, 1.4);
+    pIn += THREE.MathUtils.clamp(-mPitch / dtc * 0.6, -1.4, 1.4);
+    mYaw = 0; mPitch = 0;
+  } else {
+    yIn = Math.sin(t * 0.31) * 0.55;
+    pIn = Math.sin(t * 0.21) * 0.35;
+    rIn = 0;
+  }
+  const PITCH_RATE = 1.15, YAW_RATE = 0.85, ROLL_RATE = 1.6;
+  tmpQ.setFromAxisAngle(tmpV.set(1, 0, 0), pIn * PITCH_RATE * dt);
+  flight.quat.multiply(tmpQ);
+  tmpQ.setFromAxisAngle(tmpV.set(0, 1, 0), yIn * YAW_RATE * dt);
+  flight.quat.multiply(tmpQ);
+  if (rIn) {
+    tmpQ.setFromAxisAngle(tmpV.set(0, 0, 1), rIn * ROLL_RATE * dt);
+    flight.quat.multiply(tmpQ);
+  }
+  flight.quat.normalize();
+
+  // visual bank follows yaw input (smoothed)
+  const targetBank = -yIn * 0.85 + rIn * 0.4;
+  flight.bank += (targetBank - flight.bank) * Math.min(dt * 5, 1);
+  hull.rotation.z = flight.bank;
+
+  // S-foils fold as the throttle rises: attack position at cruise,
+  // closed down for the burn (smoothed so the mechanism reads)
+  const foldT = THREE.MathUtils.clamp((flight.throttle - 0.15) / 0.85, 0, 1);
+  flight.fold += ((0.42 - foldT * 0.34) - flight.fold) * Math.min(dt * 2.5, 1);
+  for (const wm of wingMounts) wm.grp.rotation.z = wm.sign * flight.fold;
+
+  // integrate
+  fwd.set(0, 0, 1).applyQuaternion(flight.quat);
+  ship.quaternion.copy(flight.quat);
+  ship.position.addScaledVector(fwd, speed * dt);
+  // soft world bounds: steer back inside a 900 m shell
+  const d = ship.position.length();
+  if (d > 900) ship.position.multiplyScalar(900 / d);
+
+  // engine glow follows throttle + boost
+  const glowO = 0.2 + flight.throttle * 0.45 + (boost ? 0.2 : 0);
+  for (const g of engines) {
+    g.material.opacity = glowO * (0.85 + 0.15 * Math.sin(t * 31 + g.position.x * 9));
+    g.scale.setScalar(0.7 + flight.throttle * 0.35 + (boost ? 0.2 : 0));
+  }
+  const plumeO = Math.max(0, flight.throttle - 0.15) * 0.5 + (boost ? 0.25 : 0);
+  for (const pl of exhausts) {
+    pl.material.opacity = plumeO * (0.8 + 0.2 * Math.sin(t * 27 + pl.position.x * 7));
+    pl.scale.set(1, 1, 0.5 + flight.throttle * 0.9 + (boost ? 0.5 : 0));
+  }
+  // boost FOV kick: the frame widens a few degrees under burn so speed reads
+  // in the periphery, easing back once the burn is released
+  const targetFov = 62 + (boost ? 7 : 0);
+  if (Math.abs(camera.fov - targetFov) > 0.05) {
+    camera.fov += (targetFov - camera.fov) * Math.min(dt * 4, 1);
+    camera.updateProjectionMatrix();
+  }
+  // wingtip vapor from angular velocity: smooth the instantaneous rate so the
+  // cones breathe in and out instead of snapping on a single frame's input
+  qTmp.copy(flight.quat).invert().premultiply(prevQ);
+  const angRate = 2 * Math.acos(Math.min(1, Math.abs(qTmp.w))) / Math.max(dt, 0.001);
+  yawRate += (angRate - yawRate) * Math.min(dt * 6, 1);
+  prevQ.copy(flight.quat);
+  const vap = Math.min(1, Math.max(0, (yawRate - 0.35) / 1.0)) * Math.min(1, speed / 50);
+  for (const v of vapors) {
+    v.material.opacity = vap * 0.35 * (0.85 + 0.15 * Math.sin(t * 40 + v.position.x));
+    v.scale.set(1, 1, 0.6 + vap * 0.8);
+  }
+  return { speed, boost };
+}
+
+// ---------------- cameras ----------------
+const CAM_MODES = ['CHASE', 'TIGHT', 'COCKPIT', 'CINEMATIC'];
+let camMode = THREE.MathUtils.clamp(parseInt(params.get('cam') || '0', 10) || 0, 0, 3);
+function setCamMode(i) {
+  camMode = ((i % CAM_MODES.length) + CAM_MODES.length) % CAM_MODES.length;
+  document.body.classList.toggle('cockpit', CAM_MODES[camMode] === 'COCKPIT');
+}
+setCamMode(camMode);
+addEventListener('keydown', (e) => {
+  if (e.code === 'KeyC') setCamMode(camMode + 1);
+});
+const camPos = new THREE.Vector3(0, 4, -14);
+const camTarget = new THREE.Vector3();
+const rightV = new THREE.Vector3();
+function stepCamera(dt, t) {
+  upV.set(0, 1, 0).applyQuaternion(flight.quat);
+  rightV.set(1, 0, 0).applyQuaternion(flight.quat);
+  const mode = CAM_MODES[camMode];
+  if (mode === 'COCKPIT') {
+    tmpP.set(0, 0.44, 0.72);
+    ship.localToWorld(tmpP);
+    // rigid mount: smoothing here lags the canopy at low framerates
+    camPos.copy(tmpP);
+    camera.position.copy(camPos);
+    camTarget.set(0, 0.42, 40);
+    ship.localToWorld(camTarget);
+    camera.lookAt(camTarget);
+    if (shake > 0.01) {
+      camera.position.add(tmpV.set(
+        Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5
+      ).multiplyScalar(shake * 0.25));
+    }
+    return;
+  }
+  const back = mode === 'TIGHT' ? -4.6 : mode === 'CINEMATIC' ? -8.5 : -7.2;
+  const up = mode === 'TIGHT' ? 1.4 : mode === 'CINEMATIC' ? 3.2 : 2.3;
+  const side = mode === 'CINEMATIC' ? 6.0 * Math.sin(t * 0.13) : 0;
+  camTarget.copy(ship.position)
+    .addScaledVector(fwd, back)
+    .addScaledVector(upV, up)
+    .addScaledVector(rightV, side);
+  if (mode !== 'CINEMATIC') {
+    // drag-to-look orbits the chase position a little
+    tmpQ.setFromAxisAngle(tmpV.set(0, 1, 0), lookX);
+    camTarget.sub(ship.position).applyQuaternion(tmpQ).add(ship.position);
+    camTarget.y += lookY * 4;
+  }
+  const k = 1 - Math.exp(-dt * 4.5);
+  camPos.lerp(camTarget, k);
+  camera.position.copy(camPos);
+  camTarget.copy(ship.position).addScaledVector(fwd, 9).addScaledVector(upV, 0.8);
+  camera.lookAt(camTarget);
+  if (shake > 0.01) {
+    camera.position.add(tmpV.set(
+      Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5
+    ).multiplyScalar(shake * 0.25));
+  }
+}
+
+// ---------------- engine audio (synth, no assets) ----------------
+const EngAudio = {
+  ctx: null, osc: null, osc2: null, gain: null, filt: null, on: true,
+  ensure() {
+    if (this.ctx) {
+      if (this.ctx.state === 'suspended') this.ctx.resume();
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    this.ctx = new AC();
+    this.gain = this.ctx.createGain();
+    this.gain.gain.value = 0;
+    this.filt = this.ctx.createBiquadFilter();
+    this.filt.type = 'lowpass';
+    this.filt.frequency.value = 300;
+    this.osc = this.ctx.createOscillator();
+    this.osc.type = 'sawtooth';
+    this.osc.frequency.value = 46;
+    this.osc2 = this.ctx.createOscillator();
+    this.osc2.type = 'triangle';
+    this.osc2.frequency.value = 92;
+    this.osc.connect(this.filt);
+    this.osc2.connect(this.filt);
+    this.filt.connect(this.gain);
+    this.gain.connect(this.ctx.destination);
+    this.osc.start();
+    this.osc2.start();
+  },
+  update(thr, boost) {
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    this.osc.frequency.setTargetAtTime(40 + thr * 62 + (boost ? 26 : 0), t, 0.15);
+    this.osc2.frequency.setTargetAtTime(88 + thr * 120 + (boost ? 50 : 0), t, 0.15);
+    this.filt.frequency.setTargetAtTime(240 + thr * 900, t, 0.2);
+    const g = this.on ? 0.035 + thr * 0.075 + (boost ? 0.03 : 0) : 0;
+    this.gain.gain.setTargetAtTime(g, t, 0.25);
+  },
+  toggle() { this.on = !this.on; },
+  // missile lock blip; the call rate rises as the missile closes, so the
+  // threat is audible with eyes still on the fight
+  lock() {
+    if (!this.ctx || !this.on) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(1150, t);
+    o.frequency.exponentialRampToValueAtTime(1500, t + 0.07);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.03, t + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+    o.connect(g); g.connect(this.ctx.destination);
+    o.start(t); o.stop(t + 0.15);
+  },
+  // two-tone critical-hull alarm beep
+  alarm() {
+    if (!this.ctx || !this.on) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(660, t);
+    o.frequency.setValueAtTime(440, t + 0.18);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.045, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+    o.connect(g); g.connect(this.ctx.destination);
+    o.start(t); o.stop(t + 0.45);
+  },
+};
+let alarmT = 0;
+let lockT = 0;
+function stepAlarm(dt) {
+  const crit = integrity < 30 && integrity > 0 && ship.visible;
+  document.body.classList.toggle('critical', crit);
+  if (!crit) { alarmT = 0; return; }
+  alarmT -= dt;
+  if (alarmT <= 0) { alarmT = 1.15; EngAudio.alarm(); }
+}
+addEventListener('keydown', (e) => {
+  EngAudio.ensure();
+  if (e.code === 'KeyM') EngAudio.toggle();
+});
+renderer.domElement.addEventListener('pointerdown', () => EngAudio.ensure());
+
+// ---------------- combat: bolts, drones, explosions ----------------
+const boltGeo = new THREE.CylinderGeometry(0.035, 0.035, 2.4, 6);
+boltGeo.rotateX(Math.PI / 2);
+const bolts = [];
+for (let i = 0; i < 48; i++) {
+  const m = new THREE.Mesh(boltGeo, new THREE.MeshBasicMaterial({
+    color: new THREE.Color(2.4, 0.35, 0.22), transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  m.visible = false;
+  scene.add(m);
+  bolts.push({ m, life: 0, dir: new THREE.Vector3() });
+}
+let lastShot = -1, shotSide = 0;
+// gunnery tally for the pause-menu readout: bolts fired vs bolts that connected
+let shotsFired = 0, shotsHit = 0;
+
+const droneWingGeo = new THREE.CylinderGeometry(1.25, 1.25, 0.06, 6);
+droneWingGeo.rotateX(Math.PI / 2);
+const droneBodyGeo = new THREE.SphereGeometry(0.62, 28, 20);
+const droneHullMat = new THREE.MeshStandardMaterial({ color: 0x9aa1a9, roughness: 0.55, metalness: 0.5 });
+const droneDarkMat = new THREE.MeshStandardMaterial({ color: 0x23272d, roughness: 0.8 });
+const droneGunMat = new THREE.MeshStandardMaterial({ color: 0x4a3a33, roughness: 0.6, metalness: 0.55 });
+const droneAccentMat = new THREE.MeshStandardMaterial({
+  color: 0x7a2e24, roughness: 0.5, metalness: 0.3,
+  emissive: 0x58150e, emissiveIntensity: 0.7,
+});
+const droneAceMat = new THREE.MeshStandardMaterial({ color: 0x37303c, roughness: 0.5, metalness: 0.6 });
+const droneAceAccentMat = new THREE.MeshStandardMaterial({
+  color: 0x8a3038, roughness: 0.45, metalness: 0.35,
+  emissive: 0x5a141c, emissiveIntensity: 0.8,
+});
+const bossCoreMat = new THREE.MeshStandardMaterial({
+  color: 0x1a0d10, emissive: 0xc04030, emissiveIntensity: 1.6, roughness: 0.4,
+});
+// demolisher bomber: olive armour plate with a dull amber charge band
+const droneBombMat = new THREE.MeshStandardMaterial({ color: 0x3d4234, roughness: 0.65, metalness: 0.45 });
+const droneBombAccentMat = new THREE.MeshStandardMaterial({
+  color: 0x8a6f3c, roughness: 0.5, metalness: 0.4,
+  emissive: 0x5c4418, emissiveIntensity: 0.6,
+});
+function buildDrone(kind) {
+  const gun = kind === 'gun';
+  const ace = kind === 'ace';
+  const boss = kind === 'boss';
+  const bomb = kind === 'bomb';
+  const hullMat = gun || boss ? droneGunMat : ace ? droneAceMat : bomb ? droneBombMat : droneHullMat;
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(droneBodyGeo, droneDarkMat);
+  body.scale.set(1, 1, 1.15);
+  g.add(body);
+  if (gun) {
+    // heavy variant: accent band around the hull, bigger frame
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.08, 10, 28), droneAccentMat);
+    g.add(band);
+    g.scale.setScalar(1.55);
+  } else if (boss) {
+    // flagship: the gunship frame again, bigger, with a glowing vent core
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.1, 10, 28), droneAccentMat);
+    g.add(band);
+    const core = new THREE.Mesh(new THREE.SphereGeometry(0.34, 16, 12), bossCoreMat);
+    core.position.z = -0.9;
+    g.add(core);
+    g.scale.setScalar(2.4);
+  } else if (ace) {
+    // elite interceptor: slim maroon band + swept fins, slightly bigger frame
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.64, 0.045, 8, 28), droneAceAccentMat);
+    g.add(band);
+    for (const s of [-1, 1]) {
+      const fin = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.5, 1.1), droneAceAccentMat);
+      fin.position.set(s * 0.85, 0.25, -0.5);
+      fin.rotation.z = s * 0.5;
+      g.add(fin);
+    }
+    g.scale.setScalar(1.12);
+  } else if (bomb) {
+    // demolisher bomber: olive plate hull, amber charge band, two slung
+    // bomb pods under the wings — it trades agility for payload
+    const band = new THREE.Mesh(new THREE.TorusGeometry(0.66, 0.09, 10, 28), droneBombAccentMat);
+    g.add(band);
+    const podGeo = new THREE.CapsuleGeometry(0.22, 0.7, 6, 12);
+    for (const s of [-1, 1]) {
+      const pod = new THREE.Mesh(podGeo, droneBombMat);
+      pod.rotation.x = Math.PI / 2;
+      pod.position.set(s * 1.5, -0.42, 0.1);
+      g.add(pod);
+      const nose = new THREE.Mesh(new THREE.ConeGeometry(0.22, 0.34, 12), droneBombAccentMat);
+      nose.rotation.x = Math.PI / 2;
+      nose.position.set(s * 1.5, -0.42, 0.72);
+      g.add(nose);
+    }
+    g.scale.setScalar(1.35);
+  }
+  const win = new THREE.Mesh(new THREE.CircleGeometry(0.4, 24), canopyMat);
+  win.position.z = 0.6;
+  g.add(win);
+  for (const s of [-1, 1]) {
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.6, 12), hullMat);
+    strut.rotation.z = Math.PI / 2;
+    strut.position.x = s * 0.85;
+    g.add(strut);
+    const wing = new THREE.Mesh(droneWingGeo, hullMat);
+    wing.position.x = s * 1.65;
+    g.add(wing);
+  }
+  return g;
+}
+const drones = [];
+function respawnDrone(d, i) {
+  const a = d.seed + i * 1.05 + Math.random() * 0.6;
+  const r = 140 + Math.random() * 120;
+  d.g.position.set(
+    ship.position.x + Math.cos(a) * r,
+    ship.position.y + (Math.random() - 0.5) * 70,
+    ship.position.z + Math.sin(a) * r
+  );
+  d.alive = true; d.g.visible = true; d.vel.set(0, 0, 0); d.respawn = 0;
+  // wingman doctrine: paired scouts keep their shared flank bearing across
+  // respawns instead of rolling a fresh random one each time
+  d.flank = d.pairFlank != null ? d.pairFlank : Math.random() * 6.28;
+  d.orbit = 0; d.burst = 0; d.burstT = 0; d.dashT = 0;
+  d.holdCam = false;
+  d.hp = d.kind === 'boss' ? 10 : d.kind === 'gun' ? 3 : d.kind === 'bomb' ? 4 : d.kind === 'ace' ? 2 : 1;
+  // a respawned flagship comes back calm: enrage resets with the hull
+  d.phase2 = false;
+  if (d.kind === 'boss') bossCoreMat.emissiveIntensity = 1.6;
+  d.stagger = 0;
+}
+for (let i = 0; i < 6; i++) {
+  const kind = i >= 4 ? 'gun' : 'scout';
+  const g = buildDrone(kind);
+  scene.add(g);
+  const d = {
+    g, vel: new THREE.Vector3(), alive: true, respawn: 0, kind,
+    seed: Math.random() * 6.28, cool: 1 + Math.random() * 2,
+    flank: Math.random() * 6.28, orbit: 0, burst: 0, burstT: 0, dashT: 0,
+    hp: kind === 'gun' ? 3 : 1, stagger: 0,
+  };
+  drones.push(d);
+  respawnDrone(d, i);
+}
+
+// ---------------- wave / mission layer ----------------
+let wave = 1, waveClearT = 0, score = 0;
+// spawn grace: enemies hold fire for a few seconds so each wave opens with a
+// readable closing moment instead of instant pressure
+let waveGraceT = 6;
+const hWave = document.getElementById('hWave');
+const hScore = document.getElementById('hScore');
+const feedEl = document.getElementById('feed');
+const bannerEl = document.getElementById('banner');
+function addFeed(text) {
+  const el = document.createElement('div');
+  el.className = 'feedline';
+  el.textContent = text;
+  feedEl.appendChild(el);
+  while (feedEl.children.length > 4) feedEl.removeChild(feedEl.firstChild);
+  setTimeout(() => el.remove(), 2700);
+}
+function addScore(n, label) {
+  score += n;
+  hScore.textContent = score;
+  if (label) addFeed(label + ' DOWN +' + n);
+}
+// kill chain: consecutive kills inside a 5 s window stack a bonus, so a good
+// pass is worth more than the same kills spaced out
+let chain = 0, chainT = 0;
+const hChain = document.getElementById('hChain');
+const hChainBar = document.getElementById('hChainBar');
+function chainHit() {
+  chain = chainT > 0 ? chain + 1 : 1;
+  chainT = 5;
+  if (chain >= 2) {
+    const bonus = 50 * (chain - 1);
+    score += bonus;
+    hScore.textContent = score;
+    addFeed('CHAIN ×' + chain + ' +' + bonus);
+  }
+}
+// score popups: floating +points at the kill's screen position, drifting up
+// and fading over 0.9 s so scoring and chain bonuses read spatially. The step
+// runs in animate, so pausing freezes a popup mid-float like the rest of the
+// HUD state.
+const popsEl = document.getElementById('pops');
+const popPool = [];
+for (let i = 0; i < 10; i++) {
+  const el = document.createElement('div');
+  el.className = 'pop';
+  el.style.display = 'none';
+  popsEl.appendChild(el);
+  popPool.push({ el, life: 0, y: 0 });
+}
+const popV = new THREE.Vector3();
+function scorePop(worldPos, text) {
+  const p = popPool.find((x) => x.life <= 0);
+  if (!p) return;
+  popV.copy(worldPos).project(camera);
+  if (popV.z > 1) return; // behind the camera: no screen position to float at
+  p.life = 0.9;
+  p.y = (-popV.y * 0.5 + 0.5) * innerHeight;
+  p.el.textContent = text;
+  p.el.style.display = 'block';
+  p.el.style.left = ((popV.x * 0.5 + 0.5) * innerWidth).toFixed(0) + 'px';
+  p.el.style.top = p.y.toFixed(0) + 'px';
+  p.el.style.opacity = '1';
+}
+function stepPops(dt) {
+  for (const p of popPool) {
+    if (p.life <= 0) continue;
+    p.life -= dt;
+    if (p.life <= 0) { p.el.style.display = 'none'; continue; }
+    p.y -= 34 * dt;
+    p.el.style.top = p.y.toFixed(0) + 'px';
+    p.el.style.opacity = (p.life / 0.9).toFixed(2);
+  }
+}
+// session records: best score and deepest wave survive the tab
+const BEST_KEY = 'xwing-best';
+let best = { score: 0, wave: 0 };
+try { best = JSON.parse(localStorage.getItem(BEST_KEY)) || best; } catch (e) { /* private mode */ }
+const hBest = document.getElementById('hBest');
+function saveBest() {
+  const rec = score > best.score;
+  best = { score: Math.max(best.score, score), wave: Math.max(best.wave, wave) };
+  if (rec) {
+    try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch (e) { /* private mode */ }
+    addFeed('NEW BEST ' + best.score);
+  }
+  hBest.textContent = best.score ? best.score + ' · W' + best.wave : '—';
+}
+saveBest();
+
+// ---------------- between-wave fittings ----------------
+// clearing a wave opens a three-card pick so runs grow instead of just
+// escalating; the pick calls nextWave, keeping the wave loop single-threaded
+const upgrades = { rate: 1, boostMax: 1 };
+let upgradeShown = false;
+const upgEl = document.getElementById('upg');
+function showUpgrade() {
+  upgradeShown = true;
+  upgEl.classList.add('show');
+}
+function pickUpgrade(i) {
+  if (!upgradeShown) return;
+  upgradeShown = false;
+  upgEl.classList.remove('show');
+  if (i === 0) setInt(integrity + 40);
+  else if (i === 1) upgrades.boostMax = Math.min(2, upgrades.boostMax + 0.5);
+  else upgrades.rate += 0.25;
+  addFeed(i === 0 ? 'FITTING · PATCH HULL'
+    : i === 1 ? 'FITTING · OVERCHARGE' : 'FITTING · QUICKSLASHES');
+  nextWave();
+}
+for (let i = 0; i < 3; i++) {
+  document.getElementById('upg' + i).addEventListener('click', () => pickUpgrade(i));
+}
+function showBanner(text, ms = 2600) {
+  bannerEl.textContent = text;
+  bannerEl.classList.add('show');
+  clearTimeout(showBanner.t);
+  showBanner.t = setTimeout(() => bannerEl.classList.remove('show'), ms);
+}
+function setKind(d, kind) {
+  if (d.kind === kind) return;
+  scene.remove(d.g);
+  d.g = buildDrone(kind);
+  scene.add(d.g);
+  d.kind = kind;
+}
+function nextWave() {
+  wave++;
+  waveGraceT = 6;
+  flareE = Math.min(FLARE_MAX, flareE + 2); // each cleared wave restocks two
+  restoreRocks(); // the belt shifts closed between waves
+  addScore(500, null);
+  addFeed('WAVE CLEAR +500');
+  // later waves field more gunships and, from wave 3, elite aces that hunt
+  // with dashes and tight bursts; gunship cap drops to three when aces appear
+  const guns = Math.min(2 + ((wave - 1) >> 1), wave >= 3 ? 3 : 4);
+  const aces = wave >= 3 ? Math.min(wave - 2, 2) : 0;
+  // every fifth wave swaps a gunship slot for a heavy gunship flagship
+  const boss = wave % 5 === 0 ? 1 : 0;
+  // from wave 4 a demolisher bomber takes a scout slot: slow, armoured,
+  // lobs spreads of heavy bombs instead of burst fire
+  const bombs = wave >= 4 ? 1 : 0;
+  const kinds = [];
+  for (let i = 0; i < 6 - guns - aces - bombs; i++) kinds.push('scout');
+  for (let i = 0; i < aces; i++) kinds.push('ace');
+  for (let i = 0; i < guns - boss; i++) kinds.push('gun');
+  if (boss) kinds.push('boss');
+  for (let i = 0; i < bombs; i++) kinds.push('bomb');
+  drones.forEach((d, i) => setKind(d, kinds[i]));
+  // wingman doctrine: scouts fly in twosomes sharing a flank bearing, offset
+  // in orbit phase so a pincer arrives as coordinated pairs instead of six
+  // lone vectors; the offset scout keeps its own phase if the count is odd
+  const scouts = [];
+  drones.forEach((d, i) => {
+    d.pairFlank = null; d.orbitPhase = 0;
+    if (d.kind === 'scout') scouts.push(i);
+  });
+  for (let i = 0; i + 1 < scouts.length; i += 2) {
+    const f = Math.random() * 6.28;
+    drones[scouts[i]].pairFlank = f;
+    drones[scouts[i + 1]].pairFlank = f;
+    drones[scouts[i + 1]].orbitPhase = 0.55;
+  }
+  drones.forEach((d, i) => respawnDrone(d, i)); // respawn resets hp from kind
+  showBanner(boss ? 'HEAVY GUNSHIP INBOUND' : 'WAVE ' + wave + ' INBOUND');
+  saveBest();
+}
+
+// A fresh run: wave 1's opening lineup, clean hull and racks. The session
+// best is untouched — records persist across runs by design.
+function resetRun() {
+  score = 0; kills = 0; chain = 0; chainT = 0;
+  shotsFired = 0; shotsHit = 0;
+  wave = 1;
+  setInt(100);
+  flareE = 4;
+  boostE = 1;
+  upgrades.rate = 1; upgrades.boostMax = 1;
+  waveClearT = 0; waveGraceT = 6;
+  respawnT = 0; invulnT = 0; missileWarnT = 0;
+  ship.visible = true;
+  if (paused) {
+    paused = false;
+    document.getElementById('pause').classList.remove('show');
+  }
+  if (upgradeShown) { upgradeShown = false; upgEl.classList.remove('show'); }
+  for (const b of bolts) { b.life = 0; b.m.visible = false; }
+  for (const b of ebolts) { b.life = 0; b.m.visible = false; }
+  for (const ms of missiles) { ms.life = 0; ms.m.visible = false; ms.fuse = -1; }
+  for (const f of flares) { f.life = 0; f.m.visible = false; }
+  for (const r of repairs) { r.life = 0; r.g.visible = false; }
+  for (const b of booms) { b.life = 0; b.m.visible = false; }
+  clearScorches();
+  restoreRocks();
+  const kinds = ['scout', 'scout', 'scout', 'scout', 'gun', 'gun'];
+  drones.forEach((d, i) => { setKind(d, kinds[i]); respawnDrone(d, i); });
+  addFeed('NEW RUN');
+}
+
+// the pause plate doubles as the session readout: score, kills, gunnery
+// accuracy, wave and the standing best, so a pause tells you how the run is
+// going without memorising the panel
+function fillPauseStats() {
+  const acc = shotsFired > 0 ? Math.round((shotsHit / shotsFired) * 100) : 0;
+  document.getElementById('pStats').innerHTML =
+    '<span>SCORE</span><span>' + score + '</span>' +
+    '<span>KILLS</span><span>' + kills + '</span>' +
+    '<span>ACCURACY</span><span>' + acc + '%</span>' +
+    '<span>WAVE</span><span>' + wave + '</span>' +
+    '<span>BEST</span><span>' + best.score + ' · W' + best.wave + '</span>';
+}
+
+const boomGeo = new THREE.PlaneGeometry(0.5, 0.5);
+const booms = [];
+for (let i = 0; i < 60; i++) {
+  const m = new THREE.Mesh(boomGeo, new THREE.MeshBasicMaterial({
+    color: new THREE.Color(2.6, 1.4, 0.5), transparent: true, opacity: 1,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+  }));
+  m.visible = false;
+  scene.add(m);
+  booms.push({ m, life: 0, vel: new THREE.Vector3() });
+}
+const flashes = [];
+for (let i = 0; i < 6; i++) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), new THREE.MeshBasicMaterial({
+    color: new THREE.Color(3, 2.2, 1.2), transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  m.visible = false;
+  scene.add(m);
+  flashes.push({ m, life: 0 });
+}
+
+function laserSfx() {
+  const ctx = EngAudio.ctx; if (!ctx) return;
+  const t = ctx.currentTime;
+  const o = ctx.createOscillator();
+  o.type = 'square';
+  o.frequency.setValueAtTime(920, t);
+  o.frequency.exponentialRampToValueAtTime(160, t + 0.16);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.055, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+  o.connect(g); g.connect(ctx.destination);
+  o.start(t); o.stop(t + 0.2);
+}
+function boomSfx() {
+  const ctx = EngAudio.ctx; if (!ctx) return;
+  const t = ctx.currentTime;
+  const len = (0.5 * ctx.sampleRate) | 0;
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const f = ctx.createBiquadFilter();
+  f.type = 'lowpass';
+  f.frequency.setValueAtTime(900, t);
+  f.frequency.exponentialRampToValueAtTime(90, t + 0.45);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.22, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+  src.connect(f); f.connect(g); g.connect(ctx.destination);
+  src.start(t);
+}
+
+let kills = 0;
+const hKills = document.getElementById('hKills');
+function explode(pos) {
+  let n = 0;
+  for (const b of booms) {
+    if (b.life > 0) continue;
+    if (n++ >= 18) break;
+    b.life = 0.7 + Math.random() * 0.5;
+    b.m.visible = true;
+    b.m.position.copy(pos);
+    b.vel.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+      .normalize().multiplyScalar(6 + Math.random() * 14);
+    b.m.scale.setScalar(0.6 + Math.random());
+  }
+  for (const f of flashes) {
+    if (f.life > 0) continue;
+    f.life = 0.22; f.m.visible = true;
+    f.m.position.copy(pos); f.m.scale.setScalar(0.5);
+    break;
+  }
+  boomSfx();
+  kills++;
+  hKills.textContent = kills;
+}
+
+const tmpP = new THREE.Vector3();
+const toShip = new THREE.Vector3();
+const tangV = new THREE.Vector3();
+function fire(t) {
+  if (t - lastShot < 0.22 / upgrades.rate) return;
+  lastShot = t;
+  shotSide ^= 1;
+  const side = shotSide ? 1 : -1;
+  let fired = 0;
+  for (const sx of [side, -side]) {
+    const b = bolts.find((x) => x.life <= 0);
+    if (!b) break;
+    fired++;
+    b.life = 1.5;
+    b.m.visible = true;
+    b.m.position.set(sx * 2.3, 0, 2.1);
+    ship.localToWorld(b.m.position);
+    b.dir.set(0, 0, 1).applyQuaternion(ship.quaternion);
+    // converge the wingtip cannons slightly so streams meet at range
+    rightV.set(1, 0, 0).applyQuaternion(ship.quaternion);
+    b.dir.addScaledVector(rightV, -sx * 0.02).normalize();
+    b.m.quaternion.copy(ship.quaternion);
+  }
+  if (fired) {
+    shotsFired += fired;
+    laserSfx();
+    for (const sx of [side, -side]) {
+      tmpP.set(sx * 2.3, 0, 2.7);
+      ship.localToWorld(tmpP);
+      muzzle(tmpP);
+    }
+  }
+}
+let rockSparkN = 0;
+function stepBolts(dt) {
+  for (const b of bolts) {
+    if (b.life <= 0) continue;
+    b.life -= dt;
+    const bpx = b.m.position.x, bpy = b.m.position.y, bpz = b.m.position.z;
+    b.m.position.addScaledVector(b.dir, 320 * dt);
+    if (b.life <= 0) { b.m.visible = false; continue; }
+    // bolts spark off the belt instead of passing through it as if empty
+    let blV = null;
+    for (const h of hazardRocks) {
+      if (h.hidden) continue;
+      let c = b.m.position;
+      if (h.belt) {
+        if (!blV) {
+          blV = hazV.copy(b.m.position);
+          if (hazardBelt) hazardBelt.worldToLocal(blV);
+        }
+        c = blV;
+      }
+      const rr = h.r + 0.35;
+      if (h.p.distanceToSquared(c) < rr * rr) {
+        b.life = 0; b.m.visible = false;
+        rockSparkN++;
+        // two hits collapse a rock: the instance drops to zero scale and a
+        // wider spark marks the kill
+        h.hp -= 1;
+        const dead = h.hp <= 0;
+        if (dead) hideRock(h);
+        for (const f of flashes) {
+          if (f.life > 0) continue;
+          f.life = dead ? 0.2 : 0.12; f.m.visible = true;
+          f.m.position.copy(b.m.position); f.m.scale.setScalar(dead ? 1.3 : 0.45);
+          break;
+        }
+        break;
+      }
+    }
+    if (b.life <= 0) continue;
+    for (const d of drones) {
+      if (!d.alive) continue;
+      // hit sphere ~3.2 m for scouts, ~5 m for the 1.55x gunships
+      const hr = d.kind === 'boss' ? 8 : d.kind === 'gun' ? 5 : d.kind === 'bomb' ? 5.5 : d.kind === 'ace' ? 3.6 : 3.2;
+      if (b.m.position.distanceToSquared(d.g.position) < hr * hr) {
+        b.life = 0; b.m.visible = false;
+        shotsHit++;
+        d.hp -= 1;
+        if (d.hp > 0) {
+          // armored hit: spark flash and a stagger, not a kill
+          for (const f of flashes) {
+            if (f.life > 0) continue;
+            f.life = 0.1; f.m.visible = true;
+            f.m.position.copy(d.g.position); f.m.scale.setScalar(0.5);
+            break;
+          }
+          d.stagger = 0.7;
+          break;
+        }
+        d.alive = false; d.g.visible = false;
+        d.respawn = 3 + Math.random() * 3;
+        explode(d.g.position);
+        const s0 = score;
+        addScore(d.kind === 'boss' ? 1000 : d.kind === 'gun' ? 250 : d.kind === 'bomb' ? 300 : d.kind === 'ace' ? 175 : 100,
+          d.kind === 'boss' ? 'HEAVY GUNSHIP' : d.kind === 'gun' ? 'GUNSHIP' :
+          d.kind === 'bomb' ? 'DEMOLISHER' : d.kind === 'ace' ? 'ACE' : 'SCOUT');
+        chainHit();
+        // the popup shows the whole gain, chain bonus included
+        scorePop(d.g.position, '+' + (score - s0) + (chain >= 2 ? ' ×' + chain : ''));
+        // gunships sometimes vent a recoverable hull patch where they die;
+        // the flagship always does
+        if (d.kind === 'bomb' || d.kind === 'boss' || (d.kind === 'gun' && Math.random() < 0.5)) {
+          spawnRepair(d.g.position, new THREE.Vector3(
+            (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 6));
+        }
+        break;
+      }
+    }
+    // player fire also intercepts incoming missiles. Sample the bolt's step
+    // so a fast frame can't tunnel through the 3.5 m sphere.
+    let intercepted = false;
+    for (const ms of missiles) {
+      if (ms.life <= 0) continue;
+      const mx = ms.m.position.x, my = ms.m.position.y, mz = ms.m.position.z;
+      for (let s = 0; s <= 2; s++) {
+        const t = s / 2;
+        const dx = bpx + (b.m.position.x - bpx) * t - mx;
+        const dy = bpy + (b.m.position.y - bpy) * t - my;
+        const dz = bpz + (b.m.position.z - bpz) * t - mz;
+        if (dx * dx + dy * dy + dz * dz < 12.25) {
+          const ip = ms.m.position.clone();
+          const s0 = score;
+          b.life = 0; b.m.visible = false;
+          ms.life = 0; ms.m.visible = false;
+          for (const f of flashes) {
+            if (f.life > 0) continue;
+            f.life = 0.14; f.m.visible = true;
+            f.m.position.copy(ms.m.position); f.m.scale.setScalar(0.9);
+            break;
+          }
+          boomSfx();
+          addScore(150, 'MISSILE');
+          scorePop(ip, '+' + (score - s0));
+          intercepted = true;
+          break;
+        }
+      }
+      if (intercepted) break;
+    }
+  }
+}
+const sepV = new THREE.Vector3(), aimV = new THREE.Vector3(), dodgeV = new THREE.Vector3();
+const b2v = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);
+let hitDir = new THREE.Vector3(), hitT = 0;
+function stepDrones(dt, t) {
+  if (waveGraceT > 0) waveGraceT -= dt;
+  for (let i = 0; i < drones.length; i++) {
+    const d = drones[i];
+    if (!d.alive) {
+      d.respawn -= dt;
+      if (d.respawn <= 0) respawnDrone(d, i);
+      continue;
+    }
+    // droneHold parks a drone nose-on for mesh inspection (test hook);
+    // holdCam pins it in front of the camera so drift can't lose it
+    if (d.hold > 0) {
+      d.hold -= dt;
+      if (d.holdCam) {
+        tmpP.set(0, 0, -1).applyQuaternion(camera.quaternion);
+        d.g.position.copy(camera.position).addScaledVector(tmpP, 14);
+        d.g.position.y += 4;
+      }
+      d.g.lookAt(ship.position);
+      continue;
+    }
+    // flagship enrage: at half hull the core overburns — closer ring, a third
+    // missile in the salvo, four-shot bursts on a faster cycle
+    if (d.kind === 'boss' && !d.phase2 && d.hp <= 5) {
+      d.phase2 = true;
+      bossCoreMat.emissiveIntensity = 3.0;
+      addFeed('FLAGSHIP ENRAGED');
+    }
+    toShip.subVectors(ship.position, d.g.position);
+    const dist = toShip.length();
+    toShip.normalize();
+    // pincer doctrine: each drone holds a flank bearing and an oscillating
+    // stand-off ring instead of nose-to-nose ramming. Gunships sit further
+    // out and are slower; a stagger (from taking a hit) drags them.
+    if (d.stagger > 0) d.stagger -= dt;
+    const gun = d.kind === 'gun' || d.kind === 'boss';
+    const ace = d.kind === 'ace';
+    const bomb = d.kind === 'bomb';
+    // the ring point moves at standoff * orbit rate; heavy hulls fly slow, so
+    // they circle slower too or their stand-off ring outpaces them and the
+    // "ring" collapses into whatever line cuts the corner (v52 caveat)
+    d.orbit += dt * (gun ? 0.09 : 0.18);
+    const fa = d.flank + d.orbit + (d.orbitPhase || 0);
+    // wounded gunships limp out to a longer ring to regroup
+    const standMul = (gun || bomb) && d.hp === 1 ? 2.1 : 1;
+    const standoff = (d.kind === 'boss' ? (d.phase2 ? 120 : 170) : gun ? 135 : bomb ? 115 : ace ? 100 : 85) * standMul +
+      Math.sin(t * 0.3 + d.seed * 3) * (gun ? 20 : 25);
+    aimV.set(Math.cos(fa) * standoff, Math.sin(d.seed * 5) * 16, Math.sin(fa) * standoff);
+    aimV.add(ship.position).sub(d.g.position);
+    const aimDist = Math.max(aimV.length(), 0.001);
+    if (!gun && d.dashT > 0) {
+      // boom-and-zoom: commit to a straight intercept pass through the ring
+      d.dashT -= dt;
+      aimV.normalize().multiplyScalar(ace ? 70 : 55);
+    } else {
+      aimV.multiplyScalar((gun ? (d.kind === 'boss' ? 22 : 18) : bomb ? 26 : ace ? (dist > 240 ? 52 : 34) : (dist > 240 ? 40 : 26)) / aimDist);
+    }
+    // tangential drift so the pincer keeps circling the target; bombers
+    // barely circle — they plod straight in on the charge
+    tangV.set(-toShip.z, 0, toShip.x).normalize().multiplyScalar(bomb ? 4 : 11);
+    // separation from wingmen
+    sepV.set(0, 0, 0);
+    for (let j = 0; j < drones.length; j++) {
+      if (j === i) continue;
+      const o = drones[j];
+      if (!o.alive) continue;
+      const dx = d.g.position.x - o.g.position.x,
+            dy = d.g.position.y - o.g.position.y,
+            dz = d.g.position.z - o.g.position.z;
+      const dd = dx * dx + dy * dy + dz * dz;
+      if (dd < 160 && dd > 0.01) {
+        const inv = 12 / Math.sqrt(dd);
+        sepV.x += dx * inv; sepV.y += dy * inv; sepV.z += dz * inv;
+      }
+    }
+    // dodge incoming player bolts
+    dodgeV.set(0, 0, 0);
+    if (!AUTO) for (const b of bolts) {
+      if (b.life <= 0) continue;
+      b2v.subVectors(d.g.position, b.m.position);
+      const bd = b2v.length();
+      if (bd < 45 && b.dir.dot(b2v.normalize()) > 0.85) {
+        dodgeV.crossVectors(b.dir, UPV);
+        if (dodgeV.lengthSq() < 0.01) dodgeV.set(1, 0, 0);
+        dodgeV.normalize().multiplyScalar((ace ? 20 : 14) * (1 - bd / 45));
+        break;
+      }
+    }
+    d.vel.lerp(aimV.add(tangV).add(sepV).add(dodgeV), Math.min(dt * 0.9, 1));
+    if (d.stagger > 0) d.vel.multiplyScalar(0.9);
+    d.g.position.addScaledVector(d.vel, dt);
+    d.g.lookAt(ship.position);
+    // burst fire when on the ship and pointed at it; gunships fire slower,
+    // heavier pairs from further out
+    if (!AUTO && !testSafe && waveGraceT <= 0 && ship.visible && dist < (gun ? 170 : bomb ? 150 : ace ? 130 : 110)) {
+      d.g.getWorldDirection(b2v);
+      if (b2v.dot(toShip) > 0.5) {
+        if (d.burst > 0) {
+          d.burstT -= dt;
+          if (d.burstT <= 0) { enemyFire(d); d.burst--; d.burstT = d.kind === 'boss' && d.phase2 ? 0.18 : gun ? 0.28 : ace ? 0.08 : 0.1; }
+        } else if (d.cool <= 0) {
+          if (bomb) {
+            // the bomber lobs its fan of heavy bombs, then plods on to reload
+            bombFire(d);
+            d.cool = (5.5 + Math.random() * 2.5) * Math.max(0.6, 1 - (wave - 1) * 0.06);
+          } else {
+          d.burst = d.kind === 'boss' ? (d.phase2 ? 4 : 2) : gun ? 2 : ace ? 4 : 3; d.burstT = 0;
+          // later waves tighten enemy cooldowns, capped; an enraged flagship
+          // reloads a third faster
+          d.cool = ((gun ? 4.5 : ace ? 3.0 : 3.5) + Math.random() * 3) *
+            Math.max(0.55, 1 - (wave - 1) * 0.08) * (d.phase2 ? 0.7 : 1);
+          // scouts sometimes commit to a strafing pass on the same cycle
+          if (!gun && Math.random() < (ace ? 0.7 : 0.45)) d.dashT = ace ? 2.6 : 2.2;
+          // gunships occasionally latch a missile instead of a plain bolt
+          // the flagship walks two missiles down per cycle, three enraged;
+          // gunships sometimes
+          if (d.kind === 'boss') { missileFire(d); missileFire(d); if (d.phase2) missileFire(d); }
+          else if (gun && Math.random() < 0.3) missileFire(d);
+          }
+        }
+      }
+    }
+    d.cool -= dt;
+  }
+  // wave clear: every drone down -> brief pause, then the next wave arrives
+  if (waveClearT === 0 && drones.every((d) => !d.alive)) {
+    waveClearT = 1.6;
+    showBanner('SECTOR CLEAR', 1500);
+  }
+  if (waveClearT > 0) {
+    waveClearT -= dt;
+    if (waveClearT <= 0) { waveClearT = 0; showUpgrade(); }
+  }
+}
+// ---------------- repair drops ----------------
+// A killed gunship sometimes leaves its coolant cell drifting: fly through it
+// for +25 hull, so hunting gunships pays for itself between respawns.
+const repairHaloMat = new THREE.MeshBasicMaterial({
+  color: 0x9fd8cc, transparent: true, opacity: 0.16,
+  blending: THREE.AdditiveBlending, depthWrite: false,
+});
+const repairs = [];
+{
+  const coreGeo = new THREE.IcosahedronGeometry(1.5, 0);
+  const coreMat = new THREE.MeshStandardMaterial({
+    color: 0x2c4a44, emissive: 0x8fd0c2, emissiveIntensity: 1.1, roughness: 0.4,
+  });
+  const haloGeo = new THREE.SphereGeometry(3.0, 12, 8);
+  for (let i = 0; i < 5; i++) {
+    const g = new THREE.Group();
+    g.add(new THREE.Mesh(coreGeo, coreMat));
+    g.add(new THREE.Mesh(haloGeo, repairHaloMat));
+    g.visible = false;
+    scene.add(g);
+    repairs.push({ g, vel: new THREE.Vector3(), life: 0 });
+  }
+}
+function spawnRepair(pos, vel) {
+  const r = repairs.find((x) => x.life <= 0);
+  if (!r) return;
+  r.life = 25;
+  r.vel.copy(vel);
+  r.g.position.copy(pos);
+  r.g.visible = true;
+}
+function stepRepairs(dt) {
+  for (const r of repairs) {
+    if (r.life <= 0) continue;
+    r.life -= dt;
+    if (r.life <= 0) { r.g.visible = false; continue; }
+    r.g.position.addScaledVector(r.vel, dt);
+    r.vel.multiplyScalar(1 - dt * 0.6);
+    r.g.rotation.y += dt * 1.4;
+    r.g.rotation.x += dt * 0.9;
+    // blink over the last 3 s so it never disappears silently mid-flight
+    r.g.visible = r.life > 3 || Math.sin(r.life * 14) > 0;
+    if (ship.visible && respawnT <= 0 &&
+        r.g.position.distanceToSquared(ship.position) < 56) {
+      r.life = 0; r.g.visible = false;
+      setInt(Math.min(100, integrity + 25));
+      addFeed('HULL PATCH +25');
+    }
+  }
+}
+function stepBooms(dt) {
+  for (const b of booms) {
+    if (b.life <= 0) continue;
+    b.life -= dt;
+    b.m.position.addScaledVector(b.vel, dt);
+    b.vel.multiplyScalar(1 - dt * 1.6);
+    b.m.quaternion.copy(camera.quaternion);
+    b.m.material.opacity = Math.max(0, b.life);
+    b.m.scale.addScalar(dt * 2.2);
+    if (b.life <= 0) b.m.visible = false;
+  }
+  for (const f of flashes) {
+    if (f.life <= 0) continue;
+    f.life -= dt;
+    f.m.material.opacity = Math.max(0, f.life * 4);
+    f.m.scale.addScalar(dt * 26);
+    if (f.life <= 0) f.m.visible = false;
+  }
+}
+// ---------------- v6: enemy fire, hull damage, feedback ----------------
+const eBoltGeo = new THREE.CylinderGeometry(0.04, 0.04, 2.0, 6);
+eBoltGeo.rotateX(Math.PI / 2);
+const ebolts = [];
+for (let i = 0; i < 32; i++) {
+  const m = new THREE.Mesh(eBoltGeo, new THREE.MeshBasicMaterial({
+    color: new THREE.Color(0.5, 2.4, 0.7), transparent: true, opacity: 0.95,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  m.visible = false;
+  scene.add(m);
+  ebolts.push({ m, life: 0, dir: new THREE.Vector3() });
+}
+const mflash = [];
+for (let i = 0; i < 8; i++) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), new THREE.MeshBasicMaterial({
+    color: new THREE.Color(2.6, 1.6, 0.7), transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  m.visible = false;
+  scene.add(m);
+  mflash.push({ m, life: 0 });
+}
+
+let integrity = 100;
+let shake = 0;
+let dmgFlash = 0;
+let respawnT = 0;
+const hInt = document.getElementById('hInt');
+const hIntBar = document.getElementById('hIntBar');
+const dmgEl = document.getElementById('dmg');
+const shipVel = new THREE.Vector3();
+const prevShip = new THREE.Vector3();
+const leadV = new THREE.Vector3();
+const ZAXIS = new THREE.Vector3(0, 0, 1);
+
+function setInt(v) {
+  integrity = THREE.MathUtils.clamp(v, 0, 100);
+  hInt.textContent = integrity.toFixed(0);
+  hIntBar.style.transform = `scaleX(${integrity / 100})`;
+  hIntBar.style.background = integrity < 35
+    ? 'linear-gradient(90deg, #8f3a2e, #d86a4a)' : '';
+}
+setInt(100);
+
+// ---------------- hull scorch decals ----------------
+// damage leaves battle scars on the hull that accumulate per hit and clear
+// when the ship respawns
+const scorchTex = (() => {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const cx = cv.getContext('2d');
+  const g = cx.createRadialGradient(64, 64, 4, 64, 64, 62);
+  g.addColorStop(0, 'rgba(12, 9, 7, 0.95)');
+  g.addColorStop(0.5, 'rgba(24, 17, 12, 0.6)');
+  g.addColorStop(1, 'rgba(24, 17, 12, 0)');
+  cx.fillStyle = g;
+  cx.fillRect(0, 0, 128, 128);
+  // ragged edges: a few bites out of the rim
+  cx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 10; i++) {
+    const a = Math.random() * 6.283, r = 40 + Math.random() * 24;
+    cx.beginPath();
+    cx.arc(64 + Math.cos(a) * r, 64 + Math.sin(a) * r, 4 + Math.random() * 8, 0, 6.283);
+    cx.fill();
+  }
+  return new THREE.CanvasTexture(cv);
+})();
+// [x, y, z, nx, ny, nz] — hull anchors with outward normals (ship space, +Z fwd)
+const SCORCH_ANCHORS = [
+  [1.05, 0.25, 0.6, 1, 0.2, 0.1], [-1.05, 0.25, 0.6, -1, 0.2, 0.1],
+  [0, 1.05, -0.4, 0, 1, 0.15], [1.0, 0.2, -1.8, 1, 0.15, -0.1],
+  [-1.0, 0.2, -1.8, -1, 0.15, -0.1], [0, -0.95, -0.8, 0, -1, 0.1],
+  [1.55, 0.3, -2.6, 1, 0.3, -0.2], [-1.55, 0.3, -2.6, -1, 0.3, -0.2],
+];
+const scorches = [];
+let scorchI = 0;
+for (let i = 0; i < 14; i++) {
+  const m = new THREE.Mesh(
+    new THREE.PlaneGeometry(1, 1),
+    new THREE.MeshBasicMaterial({ map: scorchTex, transparent: true, opacity: 0, depthWrite: false })
+  );
+  m.visible = false;
+  ship.add(m);
+  scorches.push(m);
+}
+const sN = new THREE.Vector3(), sZ = new THREE.Vector3(0, 0, 1);
+function spawnScorch() {
+  const a = SCORCH_ANCHORS[scorchI % SCORCH_ANCHORS.length];
+  const m = scorches[scorchI % scorches.length];
+  scorchI++;
+  sN.set(a[3], a[4], a[5]).normalize();
+  m.position.set(a[0], a[1], a[2]).addScaledVector(sN, 0.06);
+  m.quaternion.setFromUnitVectors(sZ, sN);
+  m.rotateZ(Math.random() * 6.283);
+  m.scale.setScalar(0.9 + Math.random() * 0.9);
+  m.material.opacity = 0.72;
+  m.visible = true;
+}
+function clearScorches() {
+  for (const m of scorches) { m.visible = false; m.material.opacity = 0; }
+}
+
+function killShip() {
+  saveBest();
+  respawnT = 3;
+  ship.visible = false;
+  const p = ship.position;
+  let n = 0;
+  for (const b of booms) {
+    if (b.life > 0) continue;
+    if (n++ >= 30) break;
+    b.life = 1 + Math.random() * 0.8;
+    b.m.visible = true;
+    b.m.position.copy(p);
+    b.vel.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5)
+      .normalize().multiplyScalar(10 + Math.random() * 22);
+    b.m.scale.setScalar(1 + Math.random() * 1.6);
+  }
+  for (const f of flashes) {
+    if (f.life > 0) continue;
+    f.life = 0.4; f.m.visible = true;
+    f.m.position.copy(p); f.m.scale.setScalar(2);
+    break;
+  }
+  boomSfx();
+  shake = 1;
+}
+function damage(amount) {
+  if (respawnT > 0) return;
+  if (invulnT > 0) return; // respawn grace: the blink hull eats hits silently
+  if (AUTO) return; // attract mode stays pristine for hands-off viewing
+  setInt(integrity - amount);
+  dmgFlash = 0.8;
+  shake = Math.min(1, shake + 0.5);
+  spawnScorch();
+  if (integrity <= 0) killShip();
+}
+let invulnT = 0;
+function stepRespawn(dt) {
+  if (invulnT > 0) invulnT -= dt;
+  if (respawnT <= 0) return;
+  respawnT -= dt;
+  if (respawnT <= 0) {
+    ship.visible = true;
+    ship.position.set(0, 0, -260);
+    flight.quat.identity();
+    flight.throttle = 0.45;
+    setInt(100);
+    clearScorches();
+    // a couple of seconds of grace so a respawn doesn't die instantly again
+    invulnT = 2.5;
+    addFeed('HULL RESTORED');
+  }
+}
+function muzzle(pos) {
+  for (const f of mflash) {
+    if (f.life > 0) continue;
+    f.life = 0.07; f.m.visible = true;
+    f.m.position.copy(pos);
+    break;
+  }
+}
+// ---------------- gunship missiles ----------------
+// slow lock-on missiles with a turn limit, interceptable by player fire
+const missileGeo = new THREE.CylinderGeometry(0.14, 0.14, 1.5, 8);
+missileGeo.rotateX(Math.PI / 2);
+const missiles = [];
+for (let i = 0; i < 8; i++) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(missileGeo, new THREE.MeshBasicMaterial({
+    color: new THREE.Color(1.6, 0.7, 0.4),
+  }));
+  g.add(body);
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.34, 10, 8), new THREE.MeshBasicMaterial({
+    color: new THREE.Color(2.4, 1.1, 0.45), transparent: true, opacity: 0.8,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  glow.position.z = -0.8;
+  g.add(glow);
+  g.visible = false;
+  scene.add(g);
+  missiles.push({ m: g, life: 0, vel: new THREE.Vector3(), fuse: -1 });
+}
+let missileWarnT = 0, bossMslN = 0;
+const mV = new THREE.Vector3(), mDirV = new THREE.Vector3();
+function missileFire(d) {
+  const ms = missiles.find((x) => x.life <= 0);
+  if (!ms) return false;
+  if (d.kind === 'boss') bossMslN++;
+  ms.life = 7;
+  ms.fuse = -1;
+  ms.m.visible = true;
+  ms.m.position.copy(d.g.position);
+  ms.vel.subVectors(ship.position, d.g.position).normalize().multiplyScalar(70);
+  missileWarnT = 3.5;
+  return true;
+}
+function stepMissiles(dt) {
+  missileWarnT = Math.max(0, missileWarnT - dt);
+  for (const ms of missiles) {
+    if (ms.life <= 0) continue;
+    ms.life -= dt;
+    if (ms.life <= 0) { ms.m.visible = false; continue; }
+    // decoy: a live flare within 120 m breaks the seeker — the missile veers
+    // off its tracking line and cooks off on its own fuse, hull unharmed.
+    // (A flare sits behind the ship, so re-aiming at it cannot work: a head-on
+    // missile would cross the ship's hit sphere before the puff's.)
+    let tgt = null, td = Infinity;
+    for (const f of flares) {
+      if (f.life <= 0) continue;
+      const fd = f.m.position.distanceTo(ms.m.position);
+      if (fd < 120 && fd < td) { td = fd; tgt = f; }
+    }
+    if (tgt && ms.fuse < 0) {
+      ms.fuse = 1.2;
+      mDirV.crossVectors(ms.vel, UPV);
+      if (mDirV.lengthSq() < 0.01) mDirV.set(1, 0, 0);
+      ms.vel.addScaledVector(mDirV.normalize(), 45);
+      addFeed('LOCK BROKEN');
+    }
+    if (ms.fuse > 0) {
+      ms.fuse -= dt;
+      ms.vel.multiplyScalar(Math.max(0, 1 - dt * 1.6));
+      ms.m.position.addScaledVector(ms.vel, dt);
+      ms.m.quaternion.setFromUnitVectors(ZAXIS, mDirV.copy(ms.vel).normalize());
+      if (ms.fuse <= 0 || (tgt && ms.m.position.distanceToSquared(tgt.m.position) < 36)) {
+        ms.life = 0; ms.m.visible = false;
+        if (tgt) { tgt.life = 0; tgt.m.visible = false; }
+        decoyN++;
+        for (const f of flashes) {
+          if (f.life > 0) continue;
+          f.life = 0.16; f.m.visible = true;
+          f.m.position.copy(ms.m.position); f.m.scale.setScalar(1.1);
+          break;
+        }
+        boomSfx();
+      }
+      continue;
+    }
+    // steer toward the ship: turn-limited so it can be out-maneuvred, but the
+    // turn sharpens and speed bleeds off inside ~80 m so it actually connects
+    mV.subVectors(ship.position, ms.m.position);
+    const dist = mV.length();
+    // proportional navigation: aim at the intercept point, not the current
+    // position, or a fast missile just orbits a sidling target
+    mV.addScaledVector(shipVel, (dist / 90) * 0.8);
+    mV.normalize();
+    const spd = Math.min(ms.vel.length() + dt * 30, Math.max(50, dist * 1.4), 130);
+    // rotate a normalised direction toward the aim point, then rescale —
+    // lerping the full-length velocity toward a unit vector barely turns it
+    mDirV.copy(ms.vel).normalize();
+    mDirV.lerp(mV, Math.min(dt * 3.0, 1)).normalize();
+    ms.vel.copy(mDirV).multiplyScalar(spd);
+    ms.m.position.addScaledVector(ms.vel, dt);
+    ms.m.quaternion.setFromUnitVectors(ZAXIS, mV);
+    if (ms.m.position.distanceToSquared(ship.position) < 9) {
+      ms.life = 0; ms.m.visible = false;
+      for (const f of flashes) {
+        if (f.life > 0) continue;
+        f.life = 0.16; f.m.visible = true;
+        f.m.position.copy(ms.m.position); f.m.scale.setScalar(1.1);
+        break;
+      }
+      hitDir.copy(ms.vel).negate().normalize(); hitT = 1;
+      boomSfx();
+      damage(10 + Math.random() * 6);
+      shake = Math.min(1, shake + 0.7);
+    }
+  }
+  // audible lock: blip rate rises as the nearest live missile closes in
+  let lockD = Infinity;
+  for (const ms of missiles) {
+    if (ms.life > 0) lockD = Math.min(lockD, ms.m.position.distanceTo(ship.position));
+  }
+  if (lockD < 260) {
+    lockT -= dt;
+    if (lockT <= 0) { lockT = 0.16 + (lockD / 260) * 0.7; EngAudio.lock(); }
+  } else lockT = 0;
+}
+
+// ---------------- countermeasures: flares ----------------
+// A flare is a hot decoy puff dropped behind the ship. Any missile already
+// committed within 100 m re-aims at the puff and detonates on it, so a well
+// timed F breaks a lock that pure flying alone would not.
+const flares = [];
+let flaresBuilt = false;
+// the puff texture is baked further down the file, so the pool builds lazily
+function ensureFlares() {
+  if (flaresBuilt) return;
+  flaresBuilt = true;
+  const flareGeo = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < 4; i++) {
+    const m = new THREE.Mesh(flareGeo, new THREE.MeshBasicMaterial({
+      color: new THREE.Color(2.6, 1.7, 0.8), map: smokeTex, transparent: true,
+      opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    m.visible = false;
+    scene.add(m);
+    flares.push({ m, life: 0, max: 2.4 });
+  }
+}
+let flareE = 4, decoyN = 0;
+// test flag: silences all enemy weapons so missile/flare checks read clean
+let testSafe = false;
+const FLARE_MAX = 6;
+const flareV = new THREE.Vector3();
+function releaseFlare(life) {
+  if (flareE <= 0 || paused) return false;
+  ensureFlares();
+  const f = flares.find((x) => x.life <= 0);
+  if (!f) return false;
+  flareE--;
+  f.max = life || 2.4;
+  f.life = f.max;
+  f.m.visible = true;
+  // drop it behind the ship, along the wake if there is one
+  flareV.set(0, 0, 1).applyQuaternion(ship.quaternion);
+  if (shipVel.lengthSq() > 4) flareV.copy(shipVel).normalize();
+  f.m.position.copy(ship.position).addScaledVector(flareV, -7);
+  f.m.position.y -= 1.5;
+  f.m.scale.setScalar(1.2);
+  f.m.material.opacity = 0.9;
+  addFeed('FLARES AWAY');
+  return true;
+}
+function stepFlares(dt) {
+  for (const f of flares) {
+    if (f.life <= 0) continue;
+    f.life -= dt;
+    if (f.life <= 0) { f.m.visible = false; continue; }
+    f.m.quaternion.copy(camera.quaternion);
+    f.m.material.opacity = 0.9 * (f.life / f.max);
+    f.m.scale.setScalar(1.2 + (f.max - f.life) * 2.2);
+  }
+}
+
+function enemyFire(d) {
+  const b = ebolts.find((x) => x.life <= 0);
+  if (!b) return;
+  const gun = d.kind === 'gun' || d.kind === 'boss';
+  const spd = gun ? 200 : 260;
+  b.life = gun ? 2.6 : 2.0;
+  b.speed = spd;
+  b.dmg = gun ? 8 + Math.random() * 6 : 4 + Math.random() * 6;
+  b.m.scale.setScalar(gun ? 1.7 : 1);
+  b.m.material.color.setRGB(0.5, 2.4, 0.7);
+  b.m.visible = true;
+  b.m.position.copy(d.g.position);
+  // predictive intercept: lead by time-of-flight at bolt speed,
+  // with dispersion so volleys still miss sometimes
+  const leadT = d.g.position.distanceTo(ship.position) / spd;
+  leadV.copy(ship.position).addScaledVector(shipVel, leadT);
+  leadV.x += (Math.random() - 0.5) * 7;
+  leadV.y += (Math.random() - 0.5) * 7;
+  leadV.z += (Math.random() - 0.5) * 7;
+  b.dir.subVectors(leadV, d.g.position).normalize();
+  b.m.quaternion.setFromUnitVectors(ZAXIS, b.dir);
+}
+// the demolisher lobs a three-bomb fan at the ship's predicted position:
+// each bomb hits harder than a gunship bolt but flies slow enough to dodge
+function bombFire(d) {
+  const base = d.g.position.distanceTo(ship.position);
+  for (let k = -1; k <= 1; k++) {
+    const b = ebolts.find((x) => x.life <= 0);
+    if (!b) break;
+    b.life = 3.4;
+    b.speed = 130;
+    b.dmg = 11 + Math.random() * 5;
+    b.m.scale.setScalar(2.3);
+    b.m.material.color.setRGB(2.2, 1.4, 0.45);
+    b.m.visible = true;
+    b.m.position.copy(d.g.position);
+    leadV.copy(ship.position).addScaledVector(shipVel, base / b.speed);
+    leadV.x += k * 9 + (Math.random() - 0.5) * 4;
+    leadV.y += (Math.random() - 0.5) * 4;
+    leadV.z += (Math.random() - 0.5) * 4;
+    b.dir.subVectors(leadV, d.g.position).normalize();
+    b.m.quaternion.setFromUnitVectors(ZAXIS, b.dir);
+  }
+}
+function stepEnemyBolts(dt) {
+  for (const b of ebolts) {
+    if (b.life <= 0) continue;
+    b.life -= dt;
+    b.m.position.addScaledVector(b.dir, (b.speed || 260) * dt);
+    if (b.life <= 0) { b.m.visible = false; continue; }
+    if (ship.visible && b.m.position.distanceToSquared(ship.position) < 4.8) {
+      b.life = 0; b.m.visible = false;
+      for (const f of flashes) {
+        if (f.life > 0) continue;
+        f.life = 0.12; f.m.visible = true;
+        f.m.position.copy(b.m.position); f.m.scale.setScalar(0.6);
+        break;
+      }
+      hitDir.copy(b.dir).negate(); hitT = 1;
+      damage(b.dmg || 4 + Math.random() * 6);
+      break;
+    }
+  }
+  for (const f of mflash) {
+    if (f.life <= 0) continue;
+    f.life -= dt;
+    f.m.material.opacity = Math.max(0, f.life * 12);
+    if (f.life <= 0) f.m.visible = false;
+  }
+}
+
+// small hooks for automated checks
+window.__xwing = {
+  state: () => ({
+    kills, wave, score, bolts: bolts.filter((b) => b.life > 0).length,
+    ebolts: ebolts.filter((b) => b.life > 0).length,
+    hull: +integrity.toFixed(0),
+    drones: drones.filter((d) => d.alive).length,
+    cam: CAM_MODES[camMode], fold: +flight.fold.toFixed(2),
+  }),
+  droneClose: (kind) => {
+    const d = (kind ? drones.find((x) => x.alive && x.kind === kind) : null) || drones.find((x) => x.alive);
+    if (!d) return false;
+    // place along the direction of travel, not local +z (which is the tail)
+    if (shipVel.lengthSq() > 25) {
+      d.g.position.copy(ship.position).addScaledVector(tmpP.copy(shipVel).normalize(), 45);
+    } else {
+      tmpP.set(0, 0, -45).applyQuaternion(ship.quaternion).add(ship.position);
+      d.g.position.copy(tmpP);
+    }
+    d.vel.set(0, 0, 0);
+    d.cool = 0;
+    return true;
+  },
+  fireNow: () => fire(clock.getElapsedTime()),
+  hurt: (n) => damage(n),
+  dronesInfo: () => drones.map((d) => ({ kind: d.kind, alive: d.alive, hp: d.hp })),
+  nearRock: () => {
+    const h = hazardRocks[(Math.random() * hazardRocks.length) | 0];
+    const v = h.p.clone();
+    if (h.belt) hazardBelt.localToWorld(v);
+    ship.position.copy(v);
+    return +h.r.toFixed(2);
+  },
+  missilesActive: () => missiles.filter((x) => x.life > 0).length,
+  missileDist: () => {
+    let best = null;
+    for (const ms of missiles) {
+      if (ms.life <= 0) continue;
+      const d = ms.m.position.distanceTo(ship.position);
+      if (best === null || d < best) best = d;
+    }
+    return best === null ? null : +best.toFixed(1);
+  },
+  launchMissile: () => {
+    const d = drones.find((x) => x.alive && x.kind === 'gun') || drones.find((x) => x.alive);
+    if (!d) return false;
+    return missileFire(d);
+  },
+  warnT: () => +missileWarnT.toFixed(2),
+  scorchActive: () => scorches.filter((m) => m.visible).length,
+  // park the ship on the ocean world's night side, looking at it. Off the sun
+  // axis by ~40° so the sun-glare sprite doesn't wash the view out.
+  parkOcean: (day) => {
+    // day parks on the sun side so the ocean glint is in view; night parks
+    // opposite for the city lights
+    // ~35° off the sun axis: on-axis the sub-solar glint hides under the
+    // central cloud swirl, off-axis it slides onto open water
+    if (day) ship.position.set(489, 340, -758);
+    else ship.position.set(330 - 216, 250 - 123, -880 - 165);
+    flight.throttle = 0; // hold station or we fly through the planet
+    setInt(100); // clear the HULL CRITICAL overlay for the shot
+    const m4 = new THREE.Matrix4().lookAt(
+      new THREE.Vector3(330, 250, -880), ship.position, new THREE.Vector3(0, 1, 0));
+    flight.quat.setFromRotationMatrix(m4);
+    return true;
+  },
+  repairTest: () => {
+    const v = new THREE.Vector3();
+    if (shipVel.lengthSq() > 25) v.copy(shipVel).divideScalar(shipVel.length());
+    else v.set(0, 0, -1).applyQuaternion(ship.quaternion);
+    spawnRepair(v.clone().multiplyScalar(45).add(ship.position), new THREE.Vector3());
+    return true;
+  },
+  repairActive: () => repairs.filter((r) => r.life > 0).length,
+  boostState: () => +boostE.toFixed(2),
+  chainState: () => ({ chain, t: +chainT.toFixed(1) }),
+  photoState: () => document.body.classList.contains('photo'),
+  vaporOpacity: () => +vapors[0].material.opacity.toFixed(2),
+  yaw: () => +yawRate.toFixed(2),
+  bestState: () => JSON.stringify(best),
+  lockT: () => +lockT.toFixed(2),
+  graceT: () => +waveGraceT.toFixed(1),
+  invulnT: () => +invulnT.toFixed(2),
+  upgradesState: () => JSON.stringify(upgrades),
+  pickUpg: (i) => { pickUpgrade(i); return upgrades; },
+  pausedState: () => paused,
+  rockSparks: () => rockSparkN,
+  // park 40 m off the largest rock facing it and fire, to test bolt-rock sparks
+  shootRock: () => {
+    let h = null;
+    for (const x of hazardRocks) if (!h || x.r > h.r) h = x;
+    if (!h) return false;
+    const w = h.p.clone();
+    if (h.belt && hazardBelt) hazardBelt.localToWorld(w);
+    ship.position.copy(w).add(new THREE.Vector3(0, 0, 40));
+    const m4 = new THREE.Matrix4().lookAt(w, ship.position, new THREE.Vector3(0, 1, 0));
+    flight.quat.setFromRotationMatrix(m4);
+    ship.quaternion.copy(flight.quat);
+    fire(clock.getElapsedTime());
+    return true;
+  },
+  shipPos: () => ship.position.toArray().map((n) => +n.toFixed(1)),
+  wipeWave: () => {
+    let n = 0;
+    for (const d of drones) {
+      if (!d.alive) continue;
+      d.alive = false; d.g.visible = false; d.respawn = 999; n++;
+    }
+    return n;
+  },
+  // where is the boss on screen right now? ndc + visibility + scale
+  bossPos: () => {
+    const d = drones.find((x) => x.kind === 'boss');
+    if (!d) return null;
+    const v = d.g.position.clone().project(camera);
+    return {
+      p: d.g.position.toArray().map((n) => +n.toFixed(0)),
+      ndc: [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)],
+      vis: d.g.visible, scale: d.g.scale.x, alive: d.alive,
+    };
+  },
+  chainNow: () => { chainHit(); return chain; },
+  // metres between a drone's hull and its intercept point (0 when frozen)
+  leadPipOffset: (kind) => {
+    const d = (kind ? drones.find((x) => x.alive && x.kind === kind) : null) || drones.find((x) => x.alive);
+    if (!d) return -1;
+    let lt = d.g.position.distanceTo(ship.position) / 320;
+    for (let k = 0; k < 2; k++) {
+      pipV.copy(d.g.position).addScaledVector(d.vel, lt);
+      lt = pipV.distanceTo(ship.position) / 320;
+    }
+    return +d.g.position.distanceTo(pipV).toFixed(1);
+  },
+  // park a drone 45 m ahead, nose-on and frozen, for mesh inspection
+  droneHold: (kind, dist) => {
+    const dd = dist || 45;
+    const d = (kind ? drones.find((x) => x.alive && x.kind === kind) : null) || drones.find((x) => x.alive);
+    if (!d) return false;
+    // seat the held drone off the ship's flank so the chase cam sees it
+    // (ahead-of-the-nose placements hide behind the hull in this camera)
+    tmpP.set(dd, dd * 0.25, 0).applyQuaternion(ship.quaternion).add(ship.position);
+    d.g.position.copy(tmpP);
+    d.vel.set(0, 0, 0);
+    d.cool = 99;
+    d.hold = 6;
+    d.holdCam = false;
+    return true;
+  },
+  safeFire: (on) => { testSafe = !!on; return testSafe; },
+  bossMsl: () => bossMslN,
+  rockCount: () => hazardRocks.filter((h) => !h.hidden).length,
+  fov: () => +camera.fov.toFixed(1),
+  accState: () => ({
+    shots: shotsFired, hits: shotsHit,
+    acc: shotsFired ? Math.round((shotsHit / shotsFired) * 100) : 0,
+  }),
+  qualState: () => ({
+    bloom: bloom.enabled, res: RES_STEPS[qualResIdx],
+    ratio: +renderer.getPixelRatio().toFixed(2),
+  }),
+  popState: () => popPool.filter((p) => p.life > 0).map((p) => p.el.textContent),
+  // pin a long-lived popup off-centre so the camera can check rendering
+  popTest: (text) => {
+    const p = popPool.find((x) => x.life <= 0) || popPool[0];
+    p.life = 30;
+    p.y = innerHeight * 0.62;
+    p.el.textContent = text || '+250 ×3';
+    p.el.style.display = 'block';
+    p.el.style.left = (innerWidth * 0.32).toFixed(0) + 'px';
+    p.el.style.top = p.y.toFixed(0) + 'px';
+    p.el.style.opacity = '1';
+    return p.el.textContent;
+  },
+  resetNow: () => { resetRun(); return true; },
+  edgeThreats: () => edgeThreatN,
+  threatBehind: () => {
+    const d = drones.find((x) => x.alive);
+    if (!d) return false;
+    tmpP.set(0, 0, 1).applyQuaternion(ship.quaternion); // astern, out of frame
+    d.g.position.copy(ship.position).addScaledVector(tmpP, 80);
+    d.vel.set(0, 0, 0);
+    return true;
+  },
+  heal: () => { setInt(100); return +integrity.toFixed(0); },
+  setDroneHp: (kind, hp) => {
+    const d = drones.find((x) => x.alive && x.kind === kind);
+    if (!d) return false;
+    d.hp = hp;
+    return true;
+  },
+  bossState: () => {
+    const d = drones.find((x) => x.kind === 'boss');
+    if (!d) return null;
+    return {
+      hp: d.hp, phase2: !!d.phase2, alive: d.alive,
+      core: +bossCoreMat.emissiveIntensity.toFixed(2),
+      dist: +d.g.position.distanceTo(ship.position).toFixed(0),
+    };
+  },
+  pairInfo: () => drones.map((d) => {
+    let mate = null;
+    if (d.pairFlank != null) {
+      for (const o of drones) {
+        if (o !== d && o.alive && d.alive && o.pairFlank === d.pairFlank) { mate = o; break; }
+      }
+    }
+    return {
+      k: d.kind, f: +d.flank.toFixed(2), p: +(d.orbitPhase || 0).toFixed(2),
+      mate: mate ? +d.g.position.distanceTo(mate.g.position).toFixed(0) : null,
+    };
+  }),
+  flareState: () => flareE,
+  decoys: () => decoyN,
+  flareNow: (life) => releaseFlare(life),
+  // live-set the ocean material's bump scale so relief can be A/B'd on camera
+  oceanBump: (s) => { planetRefs.oceanMat.bumpScale = s; return planetRefs.oceanMat.bumpScale; },
+  // park the ship in front of a named planet, facing it, for texture checks
+  planetView: (name, dist) => {
+    const p = planetRefs[name];
+    if (!p) return false;
+    const r = p.geometry.parameters.radius;
+    const d = dist || r * 2.4;
+    ship.position.set(p.position.x + d * 0.3, p.position.y + d * 0.22, p.position.z + d * 0.9);
+    flight.throttle = 0;
+    const m4 = new THREE.Matrix4().lookAt(p.position, ship.position, new THREE.Vector3(0, 1, 0));
+    flight.quat.setFromRotationMatrix(m4);
+    ship.quaternion.copy(flight.quat);
+    return true;
+  },
+  // report a drone's screen position and distances (for probe-then-shoot)
+  probe: (kind) => {
+    const d = (kind ? drones.find((x) => x.alive && x.kind === kind) : null) || drones.find((x) => x.alive);
+    if (!d) return null;
+    projV.copy(d.g.position).project(camera);
+    return {
+      ndc: [+projV.x.toFixed(2), +projV.y.toFixed(2), +projV.z.toFixed(2)],
+      cam: +d.g.position.distanceTo(camera.position).toFixed(1),
+      ship: +d.g.position.distanceTo(ship.position).toFixed(1),
+      hold: +d.hold.toFixed(1),
+    };
+  },
+  // seat a live drone in front of the camera for mesh inspection shots
+  camDrone: (kind, dist, up) => {
+    const d = (kind ? drones.find((x) => x.alive && x.kind === kind) : null) || drones.find((x) => x.alive);
+    if (!d) return false;
+    tmpP.set(0, 0, -1).applyQuaternion(camera.quaternion);
+    d.g.position.copy(camera.position).addScaledVector(tmpP, dist || 18);
+    d.g.position.y += up || 6;
+    d.hold = 30; // outlast the screenshot latency
+    d.holdCam = true;
+    return true;
+  },
+  // fire the live bomber's payload now and count the slow heavy bombs in flight
+  bombNow: () => {
+    const d = drones.find((x) => x.alive && x.kind === 'bomb');
+    if (!d) return -1;
+    bombFire(d);
+    return ebolts.filter((b) => b.life > 0 && b.speed === 130).length;
+  },
+  // advance waves to a composition and report the resulting kinds
+  waveTest: (n) => {
+    let g = 0;
+    while (wave < n && g++ < 12) nextWave();
+    return drones.map((d) => d.kind);
+  },
+  // park a dummy missile 250 m ahead (or behind) to verify the threat marker:
+  // 80 m closes and detonates inside the screenshot latency, 250 m doesn't
+  mslTest: (behind) => {
+    const ms = missiles.find((x) => x.life <= 0) || missiles[0];
+    if (!ms) return false;
+    const v = shipVel.lengthSq() > 25
+      ? shipVel.clone().normalize().multiplyScalar(behind ? -250 : 250)
+      : new THREE.Vector3(0, 0, behind ? 250 : -250).applyQuaternion(ship.quaternion);
+    ms.life = 7; ms.vel.set(0, 0, 0); ms.fuse = -1;
+    ms.m.visible = true;
+    ms.m.position.copy(ship.position).add(v);
+    return true;
+  },
+  interceptTest: () => {
+    const ms = missiles.find((x) => x.life > 0);
+    if (!ms) return false;
+    const b = bolts.find((x) => x.life <= 0);
+    if (!b) return false;
+    b.life = 1.5; b.m.visible = true;
+    b.m.position.copy(ms.m.position).addScaledVector(ms.vel, -0.015);
+    b.dir.copy(ms.vel).normalize();
+    return true;
+  },
+  gunWoundedDist: () => {
+    const d = drones.find((x) => x.alive && x.kind === 'gun' && x.hp === 1);
+    return d ? +d.g.position.distanceTo(ship.position).toFixed(1) : null;
+  },
+  wipe: () => {
+    for (const d of drones) {
+      if (!d.alive) continue;
+      d.alive = false; d.g.visible = false; d.respawn = 999;
+      explode(d.g.position);
+    }
+  },
+  droneRel: () => {
+    let best = null;
+    for (const d of drones) {
+      if (!d.alive) continue;
+      const dist = d.g.position.distanceTo(ship.position);
+      if (!best || dist < best.dist) best = { dist: +dist.toFixed(1) };
+    }
+    return best;
+  },
+  spheres: () => scene.children
+    .filter((o) => o.isMesh && o.geometry.type === 'SphereGeometry')
+    .map((o) => ({ r: o.geometry.parameters.radius, p: o.position.toArray().map(Math.round) })),
+  orient: (yaw, pitch) => {
+    autoOn = false;
+    flight.quat.setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+  },
+  camPos: () => ({
+    world: camera.position.toArray().map((v) => +v.toFixed(2)),
+    local: ship.worldToLocal(camera.position.clone()).toArray().map((v) => +v.toFixed(2)),
+  }),
+  debugRay: () => {
+    const r = new THREE.Raycaster();
+    r.setFromCamera(new THREE.Vector2(0, 0), camera);
+    const hits = r.intersectObjects(scene.children, true).slice(0, 5);
+    return hits.map((h) => ({
+      geo: h.object.geometry && h.object.geometry.type,
+      col: h.object.material && h.object.material.color
+        ? h.object.material.color.getHexString() : null,
+      d: +h.distance.toFixed(2),
+      parent: h.object.parent === ship ? 'ship' : 'world',
+    }));
+  },
+  droneInFront: () => {
+    const d = drones.find((x) => x.alive);
+    if (!d) return false;
+    tmpP.set(0, 0, 70);
+    ship.localToWorld(tmpP);
+    d.g.position.copy(tmpP);
+    d.vel.set(0, 0, 0);
+    return true;
+  },
+};
+
+// click (without drag) fires and captures the mouse for flight control
+let clickFire = false, downX2 = 0, downY2 = 0;
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  downX2 = e.clientX; downY2 = e.clientY;
+});
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (Math.hypot(e.clientX - downX2, e.clientY - downY2) >= 6) return;
+  clickFire = true;
+  if (!locked && renderer.domElement.requestPointerLock) {
+    renderer.domElement.requestPointerLock();
+  }
+});
+
+// ---------------- v8: damage smoke + cockpit instruments ----------------
+const smokePool = [];
+const smokeGeo = new THREE.PlaneGeometry(1, 1);
+// soft radial alpha so puffs read as plumes, not grey squares (seen up close
+// when the chase cam sits inside the trail)
+const smokeTex = (() => {
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const cx = cv.getContext('2d');
+  const g = cx.createRadialGradient(64, 64, 6, 64, 64, 64);
+  g.addColorStop(0, 'rgba(255,255,255,0.9)');
+  g.addColorStop(0.55, 'rgba(255,255,255,0.35)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  cx.fillStyle = g;
+  cx.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(cv);
+})();
+for (let i = 0; i < 30; i++) {
+  const m = new THREE.Mesh(smokeGeo, new THREE.MeshBasicMaterial({
+    color: 0x555a60, map: smokeTex, transparent: true, opacity: 0, depthWrite: false,
+  }));
+  m.visible = false;
+  scene.add(m);
+  smokePool.push({ m, life: 0, vel: new THREE.Vector3() });
+}
+let smokeT = 0;
+// ---------------- missile smoke trails ----------------
+// a missile reads as a glowing dot; the exhaust trail makes its path legible
+// and its approach memorable, and fades before the missile itself dies
+const trailPool = [];
+{
+  const trailGeo = new THREE.PlaneGeometry(1, 1);
+  for (let i = 0; i < 48; i++) {
+    const m = new THREE.Mesh(trailGeo, new THREE.MeshBasicMaterial({
+      color: 0x9aa0a6, map: smokeTex, transparent: true, opacity: 0,
+      depthWrite: false,
+    }));
+    m.visible = false;
+    scene.add(m);
+    trailPool.push({ m, life: 0, vel: new THREE.Vector3() });
+  }
+}
+let trailT = 0;
+function stepTrails(dt) {
+  trailT -= dt;
+  const emit = trailT <= 0;
+  if (emit) trailT = 0.03;
+  for (const ms of missiles) {
+    if (ms.life <= 0 || !emit) continue;
+    const s = trailPool.find((x) => x.life <= 0);
+    if (!s) break;
+    s.life = 0.9;
+    s.m.visible = true;
+    s.m.position.copy(ms.m.position);
+    s.m.scale.setScalar(0.6);
+    s.vel.copy(ms.vel).multiplyScalar(-0.05);
+  }
+  for (const s of trailPool) {
+    if (s.life <= 0) continue;
+    s.life -= dt;
+    if (s.life <= 0) { s.m.visible = false; continue; }
+    s.m.position.addScaledVector(s.vel, dt);
+    s.m.quaternion.copy(camera.quaternion);
+    s.m.material.opacity = 0.42 * (s.life / 0.9);
+    s.m.scale.setScalar(0.6 + (0.9 - s.life) * 1.4);
+  }
+}
+function stepSmoke(dt) {
+  smokeT -= dt;
+  if (integrity < 50 && ship.visible && smokeT <= 0) {
+    smokeT = 0.12;
+    for (const s of smokePool) {
+      if (s.life > 0) continue;
+      s.life = 1.4;
+      s.m.visible = true;
+      tmpP.set((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.4, -1.6);
+      ship.localToWorld(tmpP);
+      s.m.position.copy(tmpP);
+      s.vel.set((Math.random() - 0.5) * 1.5, 0.8 + Math.random(), (Math.random() - 0.5) * 1.5);
+      s.m.scale.setScalar(0.5);
+      break;
+    }
+  }
+  for (const s of smokePool) {
+    if (s.life <= 0) continue;
+    s.life -= dt;
+    s.m.position.addScaledVector(s.vel, dt);
+    s.m.quaternion.copy(camera.quaternion);
+    s.m.material.opacity = 0.35 * Math.max(0, s.life / 1.4) * (integrity < 50 ? 1 : 0);
+    s.m.scale.setScalar(0.5 + (1 - s.life / 1.4) * 2.2);
+    if (s.life <= 0) s.m.visible = false;
+  }
+}
+
+// ---------------- asteroid collision ----------------
+const hazV = new THREE.Vector3(), hazW = new THREE.Vector3();
+// Belt rocks are destructible: two bolt hits collapse the instance to zero
+// scale; the belt reassembles itself between waves.
+const rockM4 = new THREE.Matrix4();
+const rockS0 = new THREE.Vector3();
+function hideRock(h) {
+  if (h.hidden) return;
+  h.hidden = true;
+  h.mesh.setMatrixAt(h.i, rockM4.compose(h.p, h.q, rockS0.setScalar(0)));
+  h.mesh.instanceMatrix.needsUpdate = true;
+}
+function restoreRocks() {
+  for (const h of hazardRocks) {
+    if (!h.hidden) continue;
+    h.hidden = false; h.hp = 2;
+    h.mesh.setMatrixAt(h.i, rockM4.compose(h.p, h.q, h.s));
+    h.mesh.instanceMatrix.needsUpdate = true;
+  }
+}
+
+function stepHazards(dt) {
+  if (AUTO) return;
+  hazardCool = Math.max(0, hazardCool - dt);
+  if (hazardCool > 0 || !ship.visible || respawnT > 0) return;
+  hazV.copy(ship.position);
+  if (hazardBelt) hazardBelt.worldToLocal(hazV);
+  for (const h of hazardRocks) {
+    if (h.hidden) continue;
+    const c = h.belt ? hazV : ship.position;
+    const rr = h.r + 2.2; // ship collision radius ~2.2 m
+    if (h.p.distanceToSquared(c) < rr * rr) {
+      hazardCool = 1.2;
+      hazW.copy(h.p);
+      if (h.belt) hazardBelt.localToWorld(hazW);
+      for (const f of flashes) {
+        if (f.life > 0) continue;
+        f.life = 0.16; f.m.visible = true;
+        f.m.position.copy(hazW); f.m.scale.setScalar(0.9);
+        break;
+      }
+      hitDir.subVectors(ship.position, hazW).normalize(); hitT = 1;
+      boomSfx();
+      damage(6 + Math.random() * 6);
+      shake = Math.min(1, shake + 0.6);
+      break;
+    }
+  }
+}
+
+// cockpit instrument strip: canvas gauges on a plane under the canopy
+const instCv = document.createElement('canvas');
+instCv.width = 356; instCv.height = 96;
+const instCx = instCv.getContext('2d');
+// canopy bows: a full-screen layer drawn only in cockpit view so the ship's
+// frame surrounds the view instead of instruments floating in air
+const canCv = document.getElementById('canopy');
+const canCx = canCv.getContext('2d');
+let canDirty = false;
+function sizeCanopy() { canCv.width = innerWidth; canCv.height = innerHeight; }
+sizeCanopy();
+function drawCanopy() {
+  const W = canCv.width, H = canCv.height;
+  canCx.clearRect(0, 0, W, H);
+  canCx.lineCap = 'round';
+  // header band + centre strap along the canopy top
+  canCx.fillStyle = 'rgba(13, 17, 21, 0.9)';
+  canCx.fillRect(0, 0, W, H * 0.028);
+  canCx.fillRect(W * 0.5 - W * 0.004, 0, W * 0.008, H * 0.1);
+  for (const s of [-1, 1]) {
+    // bow strut sweeping from the lower corner to the canopy top
+    canCx.strokeStyle = 'rgba(13, 17, 21, 0.92)';
+    canCx.lineWidth = Math.max(8, W * 0.012);
+    canCx.beginPath();
+    canCx.moveTo(W * (0.5 + s * 0.46), H * 1.02);
+    canCx.quadraticCurveTo(W * (0.5 + s * 0.41), H * 0.35, W * (0.5 + s * 0.2), H * 0.03);
+    canCx.stroke();
+    // faint highlight seam along the inner edge
+    canCx.strokeStyle = 'rgba(150, 170, 180, 0.14)';
+    canCx.lineWidth = 2;
+    canCx.beginPath();
+    canCx.moveTo(W * (0.5 + s * 0.448), H * 1.02);
+    canCx.quadraticCurveTo(W * (0.5 + s * 0.398), H * 0.35, W * (0.5 + s * 0.19), H * 0.03);
+    canCx.stroke();
+  }
+  canDirty = true;
+}
+const instTex = new THREE.CanvasTexture(instCv);
+instTex.colorSpace = THREE.SRGBColorSpace;
+const instPlane = new THREE.Mesh(
+  new THREE.PlaneGeometry(0.7, 0.19),
+  new THREE.MeshBasicMaterial({ map: instTex, transparent: true, opacity: 0.92, depthWrite: false })
+);
+// dashboard in camera space: pinned to the bottom of the cockpit view so
+// bank and pitch can never hide it behind the hull
+instPlane.position.set(0, -0.21, -0.95);
+instPlane.rotation.set(0, 0, 0);
+instPlane.visible = false;
+camera.add(instPlane);
+const rV = new THREE.Vector3();
+function drawInstruments() {
+  const c = instCx;
+  c.clearRect(0, 0, 356, 96);
+  c.fillStyle = 'rgba(8, 14, 16, 0.88)';
+  c.fillRect(0, 0, 356, 96);
+  c.strokeStyle = 'rgba(140, 190, 180, 0.5)';
+  c.strokeRect(1, 1, 354, 94);
+  // attitude indicator: horizon tilts with bank, slides with climb
+  c.save();
+  c.translate(70, 48);
+  c.rotate(-flight.bank);
+  c.translate(0, -fwd.y * 60);
+  c.fillStyle = 'rgba(90, 140, 170, 0.25)';
+  c.fillRect(-45, 0, 90, 40);
+  c.fillStyle = 'rgba(120, 90, 60, 0.25)';
+  c.fillRect(-45, -40, 90, 40);
+  c.strokeStyle = 'rgba(150, 210, 190, 0.9)';
+  c.beginPath(); c.moveTo(-45, 0); c.lineTo(45, 0); c.stroke();
+  c.restore();
+  // throttle + hull bars
+  c.fillStyle = 'rgba(150, 210, 190, 0.8)';
+  c.fillRect(150, 22, 90 * flight.throttle, 8);
+  c.strokeStyle = 'rgba(150, 210, 190, 0.4)';
+  c.strokeRect(150, 22, 90, 8);
+  c.fillStyle = integrity < 35 ? 'rgba(220, 110, 80, 0.9)' : 'rgba(150, 210, 190, 0.8)';
+  c.fillRect(150, 46, 90 * integrity / 100, 8);
+  c.strokeRect(150, 46, 90, 8);
+  c.fillStyle = 'rgba(180, 220, 210, 0.75)';
+  c.font = '10px monospace';
+  c.fillText('THR', 150, 18);
+  c.fillText('HULL', 150, 42);
+  c.fillText('ATT', 58, 12);
+  // tac radar mini-scope: same data as the DOM scope, in the dash
+  c.save();
+  c.translate(306, 48);
+  c.beginPath(); c.arc(0, 0, 42, 0, 6.2832);
+  c.fillStyle = 'rgba(10, 18, 20, 0.6)'; c.fill();
+  c.strokeStyle = 'rgba(150, 200, 190, 0.45)'; c.stroke();
+  c.beginPath(); c.arc(0, 0, 21, 0, 6.2832);
+  c.strokeStyle = 'rgba(150, 200, 190, 0.2)'; c.stroke();
+  c.strokeStyle = 'rgba(168, 216, 204, 0.35)';
+  c.beginPath(); c.moveTo(0, 0);
+  c.lineTo(Math.cos(sweepA) * 42, Math.sin(sweepA) * 42); c.stroke();
+  for (const d of drones) {
+    if (!d.alive) continue;
+    rV.copy(d.g.position); ship.worldToLocal(rV);
+    const lr = Math.hypot(rV.x, rV.z);
+    let px = (rV.x / 400) * 42, py = -(rV.z / 400) * 42;
+    if (lr > 400) { const s = 400 / lr; px *= s; py *= s; }
+    c.fillStyle = d.kind === 'gun' ? 'rgba(226, 96, 78, 0.95)'
+      : d.kind === 'bomb' ? 'rgba(206, 158, 92, 0.95)'
+      : d.kind === 'ace' ? 'rgba(198, 74, 92, 0.95)' : 'rgba(224, 122, 95, 0.9)';
+    c.beginPath(); c.arc(px, py, d.kind === 'gun' ? 3 : d.kind === 'bomb' ? 3.2 : d.kind === 'ace' ? 2.6 : 2.2, 0, 6.2832); c.fill();
+  }
+  c.fillStyle = 'rgba(168, 216, 204, 0.9)';
+  c.beginPath(); c.moveTo(0, -4); c.lineTo(-3, 3.5); c.lineTo(3, 3.5);
+  c.closePath(); c.fill();
+  c.restore();
+  c.fillStyle = 'rgba(180, 220, 210, 0.75)';
+  c.fillText('TAC', 296, 12);
+  instTex.needsUpdate = true;
+}
+
+// ---------------- HUD ----------------
+const hSpd = document.getElementById('hSpd');
+const hThr = document.getElementById('hThr');
+const hBoost = document.getElementById('hBoost');
+const hFlr = document.getElementById('hFlr');
+const hBoostBar = document.getElementById('hBoostBar');
+const hHdg = document.getElementById('hHdg');
+const hMode = document.getElementById('hMode');
+const hCam = document.getElementById('hCam');
+function stepHud(speed, boost) {
+  hSpd.textContent = speed.toFixed(0);
+  hThr.style.transform = `scaleX(${flight.throttle})`;
+  const hdg = (Math.atan2(fwd.x, fwd.z) * 180 / Math.PI + 360) % 360;
+  hHdg.textContent = hdg.toFixed(0).padStart(3, '0');
+  hMode.textContent = autoOn ? 'AUTO' : (boost ? 'BOOST'
+    : integrity < 45 ? 'DAMAGED'
+    : flight.throttle > 0.75 ? 'COMBAT' : 'CRUISE');
+  hCam.textContent = CAM_MODES[camMode];
+  hBoost.textContent = ((boostE / upgrades.boostMax) * 100).toFixed(0);
+  hFlr.textContent = flareE;
+  // wave row doubles as the counter: how many contacts remain in this wave
+  hWave.textContent = wave + ' · ' + drones.filter((d) => d.alive).length + ' LEFT';
+  hBoostBar.style.transform = `scaleX(${(boostE / upgrades.boostMax).toFixed(3)})`;
+  // muted red wash when the meter is nearly dry, default teal otherwise
+  hBoostBar.style.background = boostE < 0.25
+    ? 'linear-gradient(90deg, #8f5f5f, #d8a8a8)' : '';
+}
+
+// ---------------- tac scope + target overlay ----------------
+const hTgt = document.getElementById('hTgt');
+const TGT_TAG = { gun: ' GUN', ace: ' ACE', boss: ' BOSS', bomb: ' BOMB', scout: ' SCT' };
+let edgeThreatN = 0;
+const radarCv = document.getElementById('radar'), rctx = radarCv.getContext('2d');
+const ovCv = document.getElementById('overlay'), octx = ovCv.getContext('2d');
+function sizeOverlay() { ovCv.width = innerWidth; ovCv.height = innerHeight; }
+sizeOverlay();
+let sweepA = 0;
+const relV = new THREE.Vector3(), projV = new THREE.Vector3(), camDirV = new THREE.Vector3();
+const pathV = new THREE.Vector3();
+const pipV = new THREE.Vector3();
+const qi = new THREE.Quaternion();
+function stepScope(dt) {
+  // ---- radar scope: 400 m range, ship-forward = up ----
+  const R = 75;
+  rctx.clearRect(0, 0, 150, 150);
+  rctx.save();
+  rctx.beginPath(); rctx.arc(R, R, 72, 0, 6.2832); rctx.clip();
+  rctx.fillStyle = 'rgba(6, 12, 14, 0.5)'; rctx.fillRect(0, 0, 150, 150);
+  rctx.strokeStyle = 'rgba(150, 200, 190, 0.16)'; rctx.lineWidth = 1;
+  for (const rr of [24, 48, 72]) { rctx.beginPath(); rctx.arc(R, R, rr, 0, 6.2832); rctx.stroke(); }
+  rctx.beginPath(); rctx.moveTo(R, 3); rctx.lineTo(R, 147); rctx.moveTo(3, R); rctx.lineTo(147, R); rctx.stroke();
+  sweepA = (sweepA + dt * 1.5) % 6.2832;
+  for (let k = 0; k < 12; k++) {
+    rctx.strokeStyle = `rgba(168, 216, 204, ${0.10 * (1 - k / 12)})`;
+    rctx.beginPath(); rctx.moveTo(R, R);
+    rctx.lineTo(R + Math.cos(sweepA - k * 0.05) * 72, R + Math.sin(sweepA - k * 0.05) * 72);
+    rctx.stroke();
+  }
+  let nearest = Infinity;
+  let nearestKind = '';
+  for (const d of drones) {
+    if (!d.alive) continue;
+    const dist = d.g.position.distanceTo(ship.position);
+    if (dist < nearest) { nearest = dist; nearestKind = d.kind; }
+    relV.copy(d.g.position); ship.worldToLocal(relV);
+    let px = R + (relV.x / 400) * 72, py = R - (relV.z / 400) * 72;
+    const lr = Math.hypot(relV.x, relV.z);
+    if (lr > 400) { const s = 400 / lr; px = R + (px - R) * s; py = R + (py - R) * s; }
+    const gun = d.kind === 'gun';
+    const ace = d.kind === 'ace';
+    const boss = d.kind === 'boss';
+    const bomb = d.kind === 'bomb';
+    rctx.fillStyle = (boss ? 'rgba(214, 70, 58,' : gun ? 'rgba(226, 96, 78,' :
+      bomb ? 'rgba(206, 158, 92,' : ace ? 'rgba(198, 74, 92,' : 'rgba(224, 122, 95,') +
+      (lr > 400 ? ' 0.45)' : ' 0.95)');
+    rctx.beginPath(); rctx.arc(px, py, boss ? 4.6 : gun ? 3.4 : bomb ? 3.8 : ace ? 2.8 : 2.4, 0, 6.2832); rctx.fill();
+  }
+  rctx.fillStyle = 'rgba(168, 216, 204, 0.9)';
+  rctx.beginPath(); rctx.moveTo(R, R - 5); rctx.lineTo(R - 3.6, R + 4); rctx.lineTo(R + 3.6, R + 4);
+  rctx.closePath(); rctx.fill();
+  rctx.restore();
+  // distance plus a short type tag: knowing whether the nearest contact is a
+  // scout or the flagship changes what you do about it
+  hTgt.textContent = nearest === Infinity ? '----' :
+    nearest.toFixed(0) + ' m' + (TGT_TAG[nearestKind] || '');
+  hTgt.style.color = nearest < 60 ? '#e8a091' : '';
+
+  // ---- screen-space target brackets for the three nearest enemies ----
+  octx.clearRect(0, 0, ovCv.width, ovCv.height);
+  const W = ovCv.width, H = ovCv.height;
+  const tracked = drones
+    .map((d) => ({ d, dist: d.g.position.distanceTo(ship.position) }))
+    .filter((o) => o.d.alive && o.dist < 350)
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 3);
+  octx.lineWidth = 1.5;
+  octx.font = '10px "SF Mono", ui-monospace, monospace';
+  for (const o of tracked) {
+    projV.copy(o.d.g.position).project(camera);
+    if (projV.z > 1) continue;
+    const x = (projV.x * 0.5 + 0.5) * W, y = (-projV.y * 0.5 + 0.5) * H;
+    if (x < -40 || x > W + 40 || y < -40 || y > H + 40) continue;
+    const s = Math.max(16, Math.min(56, 2400 / o.dist));
+    const c = s * 0.32;
+    const gun = o.d.kind === 'gun';
+    const ace = o.d.kind === 'ace';
+    const boss = o.d.kind === 'boss';
+    const bomb = o.d.kind === 'bomb';
+    octx.strokeStyle = boss
+      ? 'rgba(214, 70, 58, 0.95)'
+      : gun
+      ? (o.dist < 170 ? 'rgba(230, 108, 86, 0.95)' : 'rgba(206, 118, 94, 0.8)')
+      : bomb
+        ? (o.dist < 150 ? 'rgba(214, 166, 96, 0.95)' : 'rgba(190, 148, 88, 0.8)')
+        : ace
+        ? (o.dist < 140 ? 'rgba(198, 74, 92, 0.95)' : 'rgba(186, 92, 104, 0.8)')
+        : (o.dist < 140 ? 'rgba(226, 140, 100, 0.9)' : 'rgba(214, 178, 110, 0.75)');
+    octx.beginPath();
+    octx.moveTo(x - s, y - s + c); octx.lineTo(x - s, y - s); octx.lineTo(x - s + c, y - s);
+    octx.moveTo(x + s - c, y - s); octx.lineTo(x + s, y - s); octx.lineTo(x + s, y - s + c);
+    octx.moveTo(x + s, y + s - c); octx.lineTo(x + s, y + s); octx.lineTo(x + s - c, y + s);
+    octx.moveTo(x - s + c, y + s); octx.lineTo(x - s, y + s); octx.lineTo(x - s, y + s - c);
+    octx.stroke();
+    octx.fillStyle = 'rgba(226, 190, 140, 0.8)';
+    octx.fillText(o.dist.toFixed(0) + ' m' +
+      (boss ? ' BOSS' : gun ? ' GUN' : bomb ? ' BOMB' : ace ? ' ACE' : ''), x + s + 5, y + 3);
+    // lead pip: two intercept iterations at the 320 m/s bolt speed, so the
+    // pip marks where bolt and target arrive together — aim there, not at the
+    // hull, or fast movers walk out of the volley
+    let lt = o.dist / 320;
+    for (let k = 0; k < 2; k++) {
+      pipV.copy(o.d.g.position).addScaledVector(o.d.vel, lt);
+      lt = pipV.distanceTo(ship.position) / 320;
+    }
+    projV.copy(pipV).project(camera);
+    if (projV.z <= 1) {
+      const lx = (projV.x * 0.5 + 0.5) * W, ly = (-projV.y * 0.5 + 0.5) * H;
+      octx.strokeStyle = 'rgba(226, 190, 140, 0.9)';
+      octx.beginPath(); octx.arc(lx, ly, 3.5, 0, 6.2832); octx.stroke();
+      octx.fillStyle = 'rgba(226, 190, 140, 0.9)';
+      octx.beginPath(); octx.arc(lx, ly, 1.2, 0, 6.2832); octx.fill();
+    }
+  }
+  // flight-path reticle: a circle on where the nose actually travels. When the
+  // ship drifts (turning, sliding) it separates from the fixed centre gun
+  // reticle, which is how the old school FPM read at a glance.
+  if (ship.visible && respawnT <= 0 && shipVel.lengthSq() > 25) {
+    pathV.copy(shipVel).divideScalar(shipVel.length());
+    projV.copy(ship.position).addScaledVector(pathV, 150).project(camera);
+    if (projV.z < 1) {
+      const x = (projV.x * 0.5 + 0.5) * W, y = (-projV.y * 0.5 + 0.5) * H;
+      if (x > -20 && x < W + 20 && y > -20 && y < H + 20) {
+        const r = 11;
+        octx.strokeStyle = 'rgba(168, 216, 204, 0.6)';
+        octx.beginPath(); octx.arc(x, y, r, 0, 6.2832); octx.stroke();
+        octx.beginPath();
+        octx.moveTo(x - r - 7, y); octx.lineTo(x - r + 2, y);
+        octx.moveTo(x + r - 2, y); octx.lineTo(x + r + 7, y);
+        octx.moveTo(x, y - r - 6); octx.lineTo(x, y - r + 1);
+        octx.moveTo(x, y + r + 6); octx.lineTo(x, y + r - 1);
+        octx.stroke();
+      }
+    }
+  }
+  // off-screen threat chevrons: brackets cull anything outside the frame, so
+  // a flanker would vanish to radar-only. The nearest unbracketed threats
+  // get an edge chevron in their kind colour, pointing out of frame, with
+  // range — same design language as the missile marker.
+  // note: tracked (nearest-three) drones stay eligible — a tracked drone that
+  // is behind the ship gets no bracket from the loop above, so this pass is
+  // its only indicator; anything on-screen is visible in 3D and skipped below
+  const offThreats = drones
+    .map((d) => ({ d, dist: d.g.position.distanceTo(ship.position) }))
+    .filter((o) => o.d.alive && o.dist <= 350)
+    .filter((o) => {
+      projV.copy(o.d.g.position).project(camera);
+      if (projV.z > 1) return true; // behind the camera
+      const x = (projV.x * 0.5 + 0.5) * W, y = (-projV.y * 0.5 + 0.5) * H;
+      return !(x > 30 && x < W - 30 && y > 30 && y < H - 30);
+    })
+    .sort((a, b) => a.dist - b.dist)
+    .slice(0, 3);
+  edgeThreatN = 0;
+  for (const o of offThreats) {
+    projV.copy(o.d.g.position).project(camera);
+    const behind = projV.z > 1;
+    let x = (projV.x * 0.5 + 0.5) * W, y = (-projV.y * 0.5 + 0.5) * H;
+    if (behind) { x = W - x; y = H - y; } // projection flips when behind
+    let dx = x - W / 2, dy = y - H / 2;
+    const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    const m = 30;
+    const ex = Math.max(m, Math.min(W - m, W / 2 + dx * (W / 2 - m)));
+    const ey = Math.max(m, Math.min(H - m, H / 2 + dy * (H / 2 - m)));
+    const kcol = o.d.kind === 'boss' ? '214, 70, 58' : o.d.kind === 'gun' ? '226, 96, 78'
+      : o.d.kind === 'bomb' ? '206, 158, 92' : o.d.kind === 'ace' ? '198, 74, 92'
+      : '224, 122, 95';
+    octx.strokeStyle = `rgba(${kcol}, 0.8)`;
+    octx.save();
+    octx.translate(ex, ey); octx.rotate(Math.atan2(dy, dx));
+    octx.beginPath();
+    octx.moveTo(8, 0); octx.lineTo(-5, -5); octx.lineTo(-5, 5);
+    octx.closePath(); octx.stroke();
+    octx.restore();
+    octx.fillStyle = `rgba(${kcol}, 0.7)`;
+    octx.fillText(o.dist.toFixed(0), ex + 10, ey + 12);
+    edgeThreatN++;
+  }
+  // missile threat marker: the launch warning says a missile is coming but not
+  // which way to break. On-screen it gets a pulsing diamond with range; off-
+  // screen an edge chevron points at it, so the counterplay is legible.
+  for (const ms of missiles) {
+    if (ms.life <= 0) continue;
+    const md = ms.m.position.distanceTo(ship.position);
+    projV.copy(ms.m.position).project(camera);
+    const behind = projV.z > 1;
+    let x = (projV.x * 0.5 + 0.5) * W, y = (-projV.y * 0.5 + 0.5) * H;
+    if (behind) { x = W - x; y = H - y; } // projection flips when behind
+    const pulse = 0.6 + 0.4 * Math.sin(clock.getElapsedTime() * 12);
+    octx.strokeStyle = `rgba(230, 108, 86, ${(0.9 * pulse).toFixed(3)})`;
+    octx.fillStyle = 'rgba(230, 140, 110, 0.9)';
+    if (!behind && x > 30 && x < W - 30 && y > 30 && y < H - 30) {
+      const r = 9;
+      octx.beginPath();
+      octx.moveTo(x, y - r); octx.lineTo(x + r, y); octx.lineTo(x, y + r); octx.lineTo(x - r, y);
+      octx.closePath(); octx.stroke();
+      octx.fillText('MSL ' + md.toFixed(0) + ' m', x + 14, y + 3);
+    } else {
+      let dx = x - W / 2, dy = y - H / 2;
+      const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+      const m = 36;
+      const ex = Math.max(m, Math.min(W - m, W / 2 + dx * (W / 2 - m)));
+      const ey = Math.max(m, Math.min(H - m, H / 2 + dy * (H / 2 - m)));
+      octx.save();
+      octx.translate(ex, ey); octx.rotate(Math.atan2(dy, dx));
+      octx.beginPath();
+      octx.moveTo(9, 0); octx.lineTo(-6, -6); octx.lineTo(-6, 6);
+      octx.closePath(); octx.stroke();
+      octx.restore();
+      octx.fillText('MSL ' + md.toFixed(0) + ' m', ex + 12, ey + 14);
+    }
+  }
+  // hit-direction arc: rim marker toward whoever just shot us
+  if (hitT > 0) {
+    qi.copy(camera.quaternion).invert();
+    camDirV.copy(hitDir).applyQuaternion(qi);
+    const th = Math.atan2(-camDirV.y, camDirV.x);
+    const rad = Math.min(W, H) * 0.42;
+    octx.strokeStyle = `rgba(200, 62, 45, ${(hitT * 0.55).toFixed(3)})`;
+    octx.lineWidth = 5;
+    octx.beginPath(); octx.arc(W / 2, H / 2, rad, th - 0.45, th + 0.45); octx.stroke();
+    octx.lineWidth = 1.5;
+  }
+  // missile launch warning, pulsing
+  if (missileWarnT > 0) {
+    const a = Math.max(0, Math.min(1, missileWarnT) *
+      (0.72 + 0.28 * Math.sin(clock.getElapsedTime() * 10)));
+    octx.fillStyle = `rgba(230, 120, 80, ${a.toFixed(3)})`;
+    octx.font = '13px "SF Mono", ui-monospace, monospace';
+    octx.textAlign = 'center';
+    octx.fillText('MISSILE LAUNCH', W / 2, H * 0.72);
+    octx.textAlign = 'left';
+  }
+}
+
+// ---------------- boot ----------------
+document.getElementById('boot').classList.add('gone');
+showBanner('SECTOR 1 · CLEAR THE HOSTILES', 3000);
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  sizeOverlay();
+  sizeCanopy();
+});
+
+// ---------------- main loop ----------------
+let paused = false;
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.getElapsedTime();
+  // paused: render the frozen frame and skip the whole simulation; the clock
+  // delta keeps being consumed so resume doesn't jump a frame
+  if (paused) { composer.render(); return; }
+  const { speed, boost } = stepFlight(dt, t);
+  if (keys['Space'] || clickFire) { fire(t); clickFire = false; }
+  stepBolts(dt);
+  stepDrones(dt, t);
+  stepBooms(dt);
+  stepEnemyBolts(dt);
+  stepMissiles(dt);
+  stepTrails(dt);
+  stepFlares(dt);
+  stepPops(dt);
+  stepRespawn(dt);
+  // blink the hull through the respawn grace so the invulnerability reads
+  if (respawnT > 0) ship.visible = false;
+  else if (invulnT > 0) ship.visible = Math.floor(invulnT * 10) % 2 === 0;
+  else ship.visible = true;
+  shipVel.subVectors(ship.position, prevShip).divideScalar(Math.max(dt, 0.001));
+  prevShip.copy(ship.position);
+  shake *= Math.exp(-dt * 3);
+  dmgFlash = Math.max(0, dmgFlash - dt * 1.8);
+  hitT = Math.max(0, hitT - dt * 1.1);
+  dmgEl.style.opacity = dmgFlash.toFixed(2);
+  stepDust(dt);
+  stepGlare();
+  stepSmoke(dt);
+  stepHazards(dt);
+  stepRepairs(dt);
+  if (window.__belts) window.__belts.beltGroup.rotation.y += dt * 0.012;
+  const cockpit = CAM_MODES[camMode] === 'COCKPIT';
+  instPlane.visible = cockpit;
+  if (cockpit) { drawInstruments(); drawCanopy(); }
+  else if (canDirty) { canCx.clearRect(0, 0, canCv.width, canCv.height); canDirty = false; }
+  mwDome.rotation.y += dt * 0.004;
+  for (const s of spinners) s.m.rotation.y += s.s * dt;
+  // fov kick: boost widens the field for a sense of speed
+  const targetFov = 62 + (boost ? 8 : 0) + flight.throttle * 2;
+  if (Math.abs(camera.fov - targetFov) > 0.05) {
+    camera.fov += (targetFov - camera.fov) * Math.min(dt * 3, 1);
+    camera.updateProjectionMatrix();
+  }
+  stepCamera(dt, t);
+  stepHud(speed, boost);
+  if (chainT > 0) { chainT -= dt; if (chainT <= 0) chain = 0; }
+  hChain.textContent = chain >= 2 ? '×' + chain : '—';
+  hChain.style.color = chain >= 2 ? '#e8b46a' : '';
+  // the chain bar drains the five-second window so the combo reads as a
+  // visible resource instead of a mystery multiplier; amber once it pays out
+  hChainBar.style.transform = `scaleX(${Math.max(0, Math.min(1, chainT / 5)).toFixed(3)})`;
+  hChainBar.style.background = chain >= 2
+    ? 'linear-gradient(90deg, #8a6a3a, #e8b46a)' : '';
+  stepScope(dt);
+  stepAlarm(dt);
+  gradePass.uniforms.uTime.value = t;
+  EngAudio.update(flight.throttle, boost);
+  composer.render();
+}
+animate();
+</script>
+</body>
+</html>

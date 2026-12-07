@@ -1,0 +1,1044 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Planet Texture Lab — X-WING demo</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { min-height: 100%; background: #0a0f12; color: #bcd8d2;
+    font-family: "SF Mono", "Cascadia Code", ui-monospace, monospace; }
+  #gl { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+  header { position: relative; z-index: 2; padding: 22px 26px 6px; }
+  header h1 { font-size: 15px; letter-spacing: 4px; color: #7fb0a8; font-weight: 600; }
+  header p { font-size: 11px; opacity: 0.65; margin-top: 5px; letter-spacing: 0.5px; }
+  #grid { position: relative; z-index: 2; display: grid;
+    grid-template-columns: repeat(5, 1fr); gap: 14px; padding: 16px 26px 30px; }
+  @media (max-width: 1200px) { #grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 640px)  { #grid { grid-template-columns: 1fr; } }
+  .card { border: 1px solid rgba(140, 180, 175, 0.16); border-radius: 10px;
+    overflow: hidden; cursor: pointer; background: transparent; }
+  .card.focused { grid-column: 1 / -1; cursor: default; }
+  .card .view { height: 280px; }
+  .card.focused .view { height: 440px; }
+  .card .meta { padding: 10px 12px; background: rgba(13, 20, 23, 0.88);
+    border-top: 1px solid rgba(140, 180, 175, 0.12); }
+  .card .meta h2 { font-size: 11px; letter-spacing: 2px; color: #a8d8cc; font-weight: 600; }
+  .card .meta p { font-size: 10px; opacity: 0.6; margin-top: 4px; line-height: 1.5; }
+  .card .meta .hint { font-size: 9px; opacity: 0.45; letter-spacing: 1px; }
+  .card.focused .meta .hint { display: none; }
+  .controls { display: none; padding: 12px; background: rgba(13, 20, 23, 0.92);
+    border-top: 1px solid rgba(140, 180, 175, 0.12); cursor: default; }
+  .card.focused .controls { display: grid; grid-template-columns: 220px 1fr; gap: 16px; }
+  @media (max-width: 900px) { .card.focused .controls { grid-template-columns: 1fr; } }
+  .controls .col { display: flex; flex-direction: column; gap: 8px; }
+  .ctl { display: grid; grid-template-columns: 92px 1fr 44px; align-items: center; gap: 8px;
+    font-size: 10px; }
+  .ctl label { opacity: 0.75; letter-spacing: 0.5px; }
+  .ctl output { text-align: right; opacity: 0.9; }
+  .ctl input[type="range"] { width: 100%; accent-color: #7fb0a8; height: 14px; }
+  .btnrow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button, input[type="number"] {
+    background: rgba(168, 216, 204, 0.07); border: 1px solid rgba(168, 216, 204, 0.25);
+    color: #bcd8d2; border-radius: 6px; padding: 6px 10px; font: inherit; font-size: 10px;
+  }
+  button { cursor: pointer; letter-spacing: 1px; }
+  button:hover { background: rgba(168, 216, 204, 0.15); }
+  input[type="number"] { width: 90px; }
+  .status { font-size: 9px; opacity: 0.6; letter-spacing: 1px; }
+  #boot { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center;
+    justify-content: center; background: #0a0f12; font-size: 11px; letter-spacing: 3px;
+    color: #7ba39b; }
+  #boot.gone { display: none; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<header>
+  <h1>PLANET TEXTURE LAB</h1>
+  <p>procedural equirectangular textures for the X-WING demo — click a planet to tune it, then copy the generator into the game</p>
+</header>
+<div id="grid"></div>
+<div id="boot">BAKING TEXTURES…</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ===== PRELUDE: seeded noise utilities. Copied with every generator. ===== */
+function PlanetNoisePrelude() {
+  // mulberry32: small, fast, deterministic seeded PRNG
+  function mulberry32(a) {
+    return function () {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  // 2D gradient (Perlin-style) noise. wrapX > 0 wraps the lattice x-coordinate
+  // modulo wrapX, which makes the noise exactly periodic in x — required for
+  // seamless equirectangular sphere textures.
+  function makeNoise2D(seed) {
+    const rand = mulberry32(seed);
+    const p = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) p[i] = i;
+    for (let i = 255; i > 0; i--) {
+      const j = (rand() * (i + 1)) | 0;
+      const t = p[i]; p[i] = p[j]; p[j] = t;
+    }
+    const perm = new Uint8Array(512);
+    for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+    const GX = [1, -1, 0, 0, 0.70710678, -0.70710678, 0.70710678, -0.70710678];
+    const GY = [0, 0, 1, -1, 0.70710678, 0.70710678, -0.70710678, -0.70710678];
+    function gdot(ix, iy, dx, dy, wrapX) {
+      let wx = ix;
+      if (wrapX > 0) { wx %= wrapX; if (wx < 0) wx += wrapX; }
+      const h = perm[(perm[wx & 255] + (iy & 255)) & 255];
+      const g = h & 7;
+      return GX[g] * dx + GY[g] * dy;
+    }
+    return function noise2(x, y, wrapX) {
+      const xi = Math.floor(x), yi = Math.floor(y);
+      const dx = x - xi, dy = y - yi;
+      const u = dx * dx * dx * (dx * (dx * 6 - 15) + 10); // quintic fade
+      const v = dy * dy * dy * (dy * (dy * 6 - 15) + 10);
+      const n00 = gdot(xi, yi, dx, dy, wrapX);
+      const n10 = gdot(xi + 1, yi, dx - 1, dy, wrapX);
+      const n01 = gdot(xi, yi + 1, dx, dy - 1, wrapX);
+      const n11 = gdot(xi + 1, yi + 1, dx - 1, dy - 1, wrapX);
+      const a = n00 + u * (n10 - n00);
+      const b = n01 + u * (n11 - n01);
+      return 2 * (a + v * (b - a)); // ~[-1, 1]
+    };
+  }
+  // fbm over u,v in [0,1). baseFreq = integer lattice cells across x; each
+  // octave doubles the frequency and wraps at its own frequency, so the sum
+  // stays seamless in x. yStretch < 1 stretches features horizontally.
+  function fbm2(noise, u, v, octaves, baseFreq, gain, yStretch) {
+    let amp = 1, f = baseFreq, sum = 0, norm = 0;
+    for (let o = 0; o < octaves; o++) {
+      sum += amp * noise(u * f, v * f * yStretch, f);
+      norm += amp; amp *= gain; f <<= 1;
+    }
+    return sum / norm;
+  }
+  // ridged multifractal: veins and crack networks
+  function ridged2(noise, u, v, octaves, baseFreq, gain, yStretch) {
+    let amp = 1, f = baseFreq, sum = 0, norm = 0;
+    for (let o = 0; o < octaves; o++) {
+      let n = noise(u * f, v * f * yStretch, f);
+      n = 1 - Math.abs(n);
+      sum += amp * n * n; norm += amp; amp *= gain; f <<= 1;
+    }
+    return sum / norm;
+  }
+  // rotate the hue of an [r,g,b] 0-1 triple by deg
+  function shiftHue(c, deg) {
+    if (!deg) return c;
+    const mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]);
+    const l = (mx + mn) / 2;
+    if (mx === mn) return c;
+    const d = mx - mn;
+    const s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+    let h;
+    if (mx === c[0]) h = ((c[1] - c[2]) / d + (c[1] < c[2] ? 6 : 0)) / 6;
+    else if (mx === c[1]) h = ((c[2] - c[0]) / d + 2) / 6;
+    else h = ((c[0] - c[1]) / d + 4) / 6;
+    h = (h + deg / 360) % 1; if (h < 0) h += 1;
+    const hue2rgb = (p, q, tt) => {
+      if (tt < 0) tt += 1; if (tt > 1) tt -= 1;
+      if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+      if (tt < 1 / 2) return q;
+      if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+      return p;
+    };
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    return [hue2rgb(p, q, h + 1 / 3), hue2rgb(p, q, h), hue2rgb(p, q, h - 1 / 3)];
+  }
+  // sample a multi-stop gradient at t in [0,1]; stops = [[pos, [r,g,b]], ...]
+  function ramp(stops, t) {
+    if (t <= stops[0][0]) return stops[0][1];
+    for (let i = 1; i < stops.length; i++) {
+      if (t <= stops[i][0]) {
+        const a = stops[i - 1], b = stops[i];
+        const k = (t - a[0]) / (b[0] - a[0]);
+        return [a[1][0] + (b[1][0] - a[1][0]) * k,
+                a[1][1] + (b[1][1] - a[1][1]) * k,
+                a[1][2] + (b[1][2] - a[1][2]) * k];
+      }
+    }
+    return stops[stops.length - 1][1];
+  }
+  const smoothstep = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  return { mulberry32, makeNoise2D, fbm2, ridged2, shiftHue, ramp, smoothstep };
+}
+
+/* ===== GENERATORS (each copyable: prelude + these functions = self-contained) ===== */
+
+// Gas giant: latitude bands warped by domain-warped fbm (turbulent fluid look,
+// never concentric rings), an oval spiral storm, polar darkening.
+function makeGasGiantTexture(opts = {}) {
+  const {
+    seed = 7, width = 2048, height = 1024,
+    bands = 9, turbulence = 0.55, stormSize = 0.5, hueShift = 0, shimmer = 0.45,
+  } = opts;
+  const { makeNoise2D, fbm2, shiftHue, ramp, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x9e3779b9);
+  const stops = [
+    [0.00, [0.42, 0.30, 0.21]], [0.30, [0.62, 0.45, 0.30]],
+    [0.55, [0.80, 0.66, 0.48]], [0.78, [0.90, 0.82, 0.66]],
+    [1.00, [0.95, 0.90, 0.78]],
+  ];
+  const stormStops = [
+    [0.0, [0.55, 0.33, 0.22]], [0.6, [0.78, 0.55, 0.38]], [1.0, [0.92, 0.78, 0.60]],
+  ];
+  const su = 0.3 + ((seed * 977) % 100) / 100 * 0.4;
+  const sv = 0.38 + ((seed * 31) % 100) / 100 * 0.24;
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const lat = Math.abs(v - 0.5) * 2; // 0 equator → 1 pole
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      // domain warp: two offset fbm fields displace the sampling point
+      const wx = u + turbulence * 0.30 * fbm2(noise, u + 3.1, v + 1.7, 2, 4, 0.5, 0.5);
+      const wy = v + turbulence * 0.22 * fbm2(noise, u - 1.9, v + 5.3, 2, 4, 0.5, 0.5);
+      // band coordinate: latitude pushed through turbulence so bands swirl
+      const bandCoord = wy * bands + turbulence * 1.7 * fbm2(noise, wx, wy * 2.0, 4, 8, 0.5, 0.35);
+      let t = 0.5 + 0.5 * Math.sin(bandCoord * Math.PI);
+      // fine shimmer detail advected along the bands
+      const det = fbm2(noise, wx * 1.5, wy * 6.0, 3, 12, 0.5, 0.4);
+      t += (det - 0.5) * 0.5 * shimmer * (0.4 + 0.6 * Math.abs(Math.sin(bandCoord * Math.PI)));
+      let c = ramp(stops, Math.min(1, Math.max(0, t)));
+      // oval storm with spiral structure
+      let du = u - su; du -= Math.round(du); // wrap to [-0.5, 0.5]
+      const dv = v - sv;
+      const sr = Math.sqrt(du * du * 4.4 + dv * dv * 16);
+      if (sr < stormSize) {
+        const k = 1 - sr / stormSize;
+        const ang = Math.atan2(dv * 3.2, du * 1.3);
+        // noise-modulated spiral so the storm never reads as a perfect galaxy
+        const mod = fbm2(noise, u * 3 + 1.4, v * 3 + 6.2, 3, 6, 0.5, 1);
+        const spiral = 0.5 + 0.5 * Math.sin(ang * 2 + sr * 46 + mod * 7);
+        let sc = ramp(stormStops, spiral * 0.7 + k * 0.3);
+        const mixK = smoothstep(0, 0.35, k);
+        c = [c[0] + (sc[0] - c[0]) * mixK, c[1] + (sc[1] - c[1]) * mixK, c[2] + (sc[2] - c[2]) * mixK];
+      }
+      // polar hood darkening
+      const pd = smoothstep(0.72, 1.0, lat) * 0.38;
+      c = [c[0] * (1 - pd), c[1] * (1 - pd * 0.9), c[2] * (1 - pd * 0.7)];
+      c = shiftHue(c, hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Crater field shared by the rocky moon's albedo and bump maps.
+function rockyCraters(opts) {
+  const { seed, width, height, density, size } = opts;
+  const { mulberry32 } = PlanetNoisePrelude();
+  const rand = mulberry32(seed * 104729 + 7);
+  const n = Math.round(density);
+  const list = [];
+  for (let i = 0; i < n; i++) {
+    const r = (6 + Math.pow(rand(), 2.2) * 52) * size * (width / 1024);
+    const x = rand() * width, y = (0.06 + rand() * 0.88) * height;
+    // reject overlapping placements so craters don't chain into rings
+    let ok = true;
+    for (const o of list) {
+      const dx = x - o.x, dy = y - o.y;
+      if (dx * dx + dy * dy < Math.pow((r + o.r) * 0.85, 2)) { ok = false; break; }
+    }
+    if (ok) list.push({ x, y, r });
+  }
+  return list;
+}
+function drawCraters(cx, craters, mode) {
+  for (const c of craters) {
+    const g = cx.createRadialGradient(c.x, c.y, c.r * 0.1, c.x, c.y, c.r);
+    if (mode === 'alb') {
+      g.addColorStop(0.00, 'rgba(24,20,16,0.62)');   // shadowed floor
+      g.addColorStop(0.60, 'rgba(48,42,35,0.38)');
+      g.addColorStop(0.78, 'rgba(196,184,164,0.26)'); // fresh rim, subtle
+      g.addColorStop(0.90, 'rgba(110,100,86,0.10)');
+      g.addColorStop(1.00, 'rgba(0,0,0,0)');
+    } else {
+      g.addColorStop(0.00, 'rgba(0,0,0,0.55)');
+      g.addColorStop(0.60, 'rgba(0,0,0,0.28)');
+      g.addColorStop(0.78, 'rgba(255,255,255,0.55)');
+      g.addColorStop(0.90, 'rgba(255,255,255,0.12)');
+      g.addColorStop(1.00, 'rgba(0,0,0,0)');
+    }
+    cx.fillStyle = g;
+    cx.beginPath(); cx.arc(c.x, c.y, c.r, 0, 6.2832); cx.fill();
+  }
+}
+
+// Rocky moon: fbm regolith mottle + cratered albedo and matching bump.
+function makeRockyMoonTexture(opts = {}) {
+  const { seed = 11, width = 1024, height = 512, density = 120, size = 1, detail = 0.6, hueShift = 0 } = opts;
+  const { makeNoise2D, fbm2, shiftHue } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x51ab3d);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const m = fbm2(noise, u, v, 5, 6, 0.5, 0.9);
+      const mare = fbm2(noise, u + 9.2, v + 4.4, 3, 3, 0.5, 0.9); // dark basins
+      let g = 0.53 + (m - 0.5) * 0.34 * detail;
+      g -= smoothstepLocal(0.55, 0.75, -mare) * 0.14;
+      const c = shiftHue([g * 1.02, g * 0.96, g * 0.88], hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  drawCraters(cx, rockyCraters({ seed, width, height, density, size }), 'alb');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+function makeRockyMoonBump(opts = {}) {
+  const { seed = 11, width = 1024, height = 512, density = 120, size = 1, detail = 0.6 } = opts;
+  const { makeNoise2D, fbm2 } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x51ab3d);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const m = fbm2(noise, u, v, 5, 6, 0.5, 0.9);
+      const g = 128 + (m - 0.5) * 40 * detail;
+      const i = (y * width + x) * 4;
+      d[i] = g; d[i + 1] = g; d[i + 2] = g; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  drawCraters(cx, rockyCraters({ seed, width, height, density, size }), 'bump');
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}
+// tiny local smoothstep (avoids pulling the prelude in for one use)
+function smoothstepLocal(a, b, x) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+// Rust desert: broad ochre bands, stretched canyon streaks, big spiral storm.
+function makeRustWorldTexture(opts = {}) {
+  const { seed = 23, width = 1024, height = 512, bands = 5, streaks = 0.5, stormSize = 0.6, hueShift = 0 } = opts;
+  const { makeNoise2D, fbm2, ridged2, shiftHue, ramp, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x77e21);
+  const stops = [
+    [0.00, [0.33, 0.17, 0.10]], [0.35, [0.52, 0.29, 0.16]],
+    [0.65, [0.70, 0.46, 0.27]], [1.00, [0.84, 0.68, 0.49]],
+  ];
+  const su = 0.62, sv = 0.42;
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const wx = u + 0.16 * fbm2(noise, u + 2.2, v + 6.1, 2, 4, 0.5, 0.5);
+      const wy = v + 0.12 * fbm2(noise, u - 4.7, v + 0.9, 2, 4, 0.5, 0.5);
+      const bandCoord = wy * bands + 1.1 * fbm2(noise, wx, wy * 1.6, 4, 6, 0.5, 0.3);
+      let t = 0.5 + 0.5 * Math.sin(bandCoord * Math.PI);
+      // canyon streaks: ridged noise stretched hard along latitude lines
+      // streaks: low x-frequency, high y-frequency → long horizontal canyons
+      const st = ridged2(noise, u + 0.7, v + 2.2, 3, 3, 0.5, 3.0);
+      const st2 = ridged2(noise, u + 5.5, v + 8.8, 3, 6, 0.5, 3.5);
+      const dark = smoothstep(0.62, 0.9, st) * 0.4 * streaks
+                 + smoothstep(0.74, 0.95, st2) * 0.25 * streaks;
+      t -= dark;
+      let c = ramp(stops, Math.min(1, Math.max(0, t)));
+      // storm
+      let du = u - su; du -= Math.round(du);
+      const dv = v - sv;
+      const sr = Math.sqrt(du * du * 3.2 + dv * dv * 10);
+      if (sr < stormSize) {
+        const k = 1 - sr / stormSize;
+        const ang = Math.atan2(dv * 2.6, du * 1.1);
+        const mod = fbm2(noise, u * 2.6 + 4.4, v * 2.6 + 0.8, 3, 5, 0.5, 1);
+        const spiral = 0.5 + 0.5 * Math.sin(ang * 2 + sr * 34 + mod * 6);
+        const sc = ramp(stops, 0.75 - spiral * 0.45);
+        const mixK = smoothstep(0, 0.4, k);
+        c = [c[0] + (sc[0] - c[0]) * mixK, c[1] + (sc[1] - c[1]) * mixK, c[2] + (sc[2] - c[2]) * mixK];
+      }
+      c = shiftHue(c, hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = c[0] * 255; d[i + 1] = c[1] * 255; d[i + 2] = c[2] * 255; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Rust relief: the albedo's own warped band field and canyon ridges read as
+// height — bands swell gently, canyons carve as grooves, the storm sits in a
+// bowl with spiral ridges. Keeps bump locked to the colour so light and
+// albedo agree on where the terrain is.
+function makeRustBump(opts = {}) {
+  const { seed = 23, width = 1024, height = 512, bands = 5, streaks = 0.5, stormSize = 0.6 } = opts;
+  const { makeNoise2D, fbm2, ridged2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x77e21);
+  const su = 0.62, sv = 0.42;
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const wx = u + 0.16 * fbm2(noise, u + 2.2, v + 6.1, 2, 4, 0.5, 0.5);
+      const wy = v + 0.12 * fbm2(noise, u - 4.7, v + 0.9, 2, 4, 0.5, 0.5);
+      const bandCoord = wy * bands + 1.1 * fbm2(noise, wx, wy * 1.6, 4, 6, 0.5, 0.3);
+      const band = 0.5 + 0.5 * Math.sin(bandCoord * Math.PI);
+      let h = 0.5 + (band - 0.5) * 0.3;
+      // canyon streaks: same ridged fields the albedo darkens, carved deeper
+      const st = ridged2(noise, u + 0.7, v + 2.2, 3, 3, 0.5, 3.0);
+      const st2 = ridged2(noise, u + 5.5, v + 8.8, 3, 6, 0.5, 3.5);
+      const dark = smoothstep(0.62, 0.9, st) * 0.4 * streaks
+                 + smoothstep(0.74, 0.95, st2) * 0.25 * streaks;
+      h -= dark * 1.2;
+      let du = u - su; du -= Math.round(du);
+      const dv = v - sv;
+      const sr = Math.sqrt(du * du * 3.2 + dv * dv * 10);
+      if (sr < stormSize) {
+        const k = 1 - sr / stormSize;
+        const ang = Math.atan2(dv * 2.6, du * 1.1);
+        h -= k * 0.22;
+        h += Math.sin(ang * 2 + sr * 34) * k * 0.05;
+      }
+      const g = Math.min(255, Math.max(0, 128 + (h - 0.5) * 200));
+      const i = (y * width + x) * 4;
+      d[i] = g; d[i + 1] = g; d[i + 2] = g; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ice world: pale mottled shell with thin branching crack networks.
+function makeIceWorldTexture(opts = {}) {
+  const { seed = 37, width = 1024, height = 512, density = 0.55, thin = 0.5, mottle = 0.5, hueShift = 0 } = opts;
+  const { makeNoise2D, fbm2, ridged2, shiftHue, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x2f9d);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  const crackW = 0.05 + (1 - thin) * 0.07;  // vein half-width
+  const crackF = 5 + density * 6;           // crossing density
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const m = fbm2(noise, u, v, 4, 5, 0.5, 0.8);
+      let c = [0.76 + (m - 0.5) * 0.22 * mottle,
+               0.82 + (m - 0.5) * 0.18 * mottle,
+               0.88 + (m - 0.5) * 0.14 * mottle];
+      // blue-tinged patches
+      const b = fbm2(noise, u + 6.3, v + 2.8, 3, 3, 0.5, 0.8) * 0.5 + 0.5;
+      const bk = smoothstep(0.55, 0.8, b) * 0.18;
+      c = [c[0] - bk * 0.18, c[1] - bk * 0.05, c[2] + bk * 0.08];
+      // crack veins: thin branching lines along the zero crossings of
+      // domain-warped fbm — a connected network, not isolated blobs
+      const wu2 = u + 0.25 * fbm2(noise, u + 4.2, v + 1.9, 3, 5, 0.5, 0.8);
+      const wv2 = v + 0.25 * fbm2(noise, u - 3.3, v + 7.1, 3, 5, 0.5, 0.8);
+      const nb = Math.abs(fbm2(noise, wu2, wv2, 4, crackF, 0.5, 0.8));
+      const crack = 1 - smoothstep(0, crackW, nb);
+      const halo = Math.min(1, Math.max(0, (1 - smoothstep(0, crackW * 3, nb)) - crack));
+      c = [c[0] + halo * 0.06 - crack * 0.34,
+           c[1] + halo * 0.06 - crack * 0.24,
+           c[2] + halo * 0.06 - crack * 0.12];
+      c = shiftHue(c, hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = Math.min(1, Math.max(0, c[0])) * 255;
+      d[i + 1] = Math.min(1, Math.max(0, c[1])) * 255;
+      d[i + 2] = Math.min(1, Math.max(0, c[2])) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ice relief: shell mottle as gentle swell and the crack veins as grooves —
+// the same domain-warped zero-crossing field the albedo darkens, so every
+// dark vein in the colour map reads as a fissure catching low light.
+function makeIceBump(opts = {}) {
+  const { seed = 37, width = 1024, height = 512, density = 0.55, thin = 0.5, mottle = 0.5 } = opts;
+  const { makeNoise2D, fbm2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x2f9d);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  const crackW = 0.05 + (1 - thin) * 0.07;
+  const crackF = 5 + density * 6;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const m = fbm2(noise, u, v, 4, 5, 0.5, 0.8);
+      let h = 0.5 + (m - 0.5) * 0.4 * (0.4 + mottle * 0.6);
+      const wu2 = u + 0.25 * fbm2(noise, u + 4.2, v + 1.9, 3, 5, 0.5, 0.8);
+      const wv2 = v + 0.25 * fbm2(noise, u - 3.3, v + 7.1, 3, 5, 0.5, 0.8);
+      const nb = Math.abs(fbm2(noise, wu2, wv2, 4, crackF, 0.5, 0.8));
+      const crack = 1 - smoothstep(0, crackW, nb);
+      h -= crack * 0.6;
+      const g = Math.min(255, Math.max(0, 128 + (h - 0.5) * 200));
+      const i = (y * width + x) * 4;
+      d[i] = g; d[i + 1] = g; d[i + 2] = g; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ocean world: fbm-thresholded continents with coastal shallows.
+function makeOceanTexture(opts = {}) {
+  const { seed = 51, width = 1024, height = 512, seaLevel = 0.50, hueShift = 0 } = opts;
+  const { makeNoise2D, fbm2, shiftHue, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x4411);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const lat = Math.abs(v - 0.5) * 2;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      // fbm2 is signed (~[-1,1]); remap to [0,1] for thresholding
+      const c0 = fbm2(noise, u, v, 5, 4, 0.5, 0.85) * 0.5 + 0.5;
+      const det = fbm2(noise, u + 7.7, v + 1.3, 3, 10, 0.5, 0.8);
+      let c;
+      if (c0 < seaLevel) {
+        // ocean: depth-graded blue, narrow teal shallows at the coast
+        const depth = smoothstep(seaLevel - 0.06, seaLevel, c0);
+        c = [0.045 + depth * 0.08, 0.14 + depth * 0.22, 0.26 + depth * 0.16];
+        c[0] += (det - 0.5) * 0.02;
+      } else {
+        // land: green lowlands → brown highlands, polar ice caps
+        const e = smoothstep(seaLevel, seaLevel + 0.22, c0);
+        c = [0.20 + e * 0.24, 0.32 + e * 0.05, 0.15 + e * 0.12];
+        c[0] += (det - 0.5) * 0.06; c[1] += (det - 0.5) * 0.05; c[2] += (det - 0.5) * 0.04;
+        const ice = smoothstep(0.82, 0.95, lat + e * 0.1);
+        c = [c[0] + ice * 0.6, c[1] + ice * 0.62, c[2] + ice * 0.66];
+      }
+      c = shiftHue(c, hueShift);
+      const i = (y * width + x) * 4;
+      d[i] = Math.min(1, Math.max(0, c[0])) * 255;
+      d[i + 1] = Math.min(1, Math.max(0, c[1])) * 255;
+      d[i + 2] = Math.min(1, Math.max(0, c[2])) * 255;
+      d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ocean relief: the continent field itself becomes height — coasts rise off
+// the shelf, highlands mass up, ridged noise raises ranges on the high
+// ground; open ocean stays flat so only land catches the light.
+function makeOceanBump(opts = {}) {
+  const { seed = 51, width = 1024, height = 512, seaLevel = 0.50 } = opts;
+  const { makeNoise2D, fbm2, ridged2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x4411);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const c0 = fbm2(noise, u, v, 5, 4, 0.5, 0.85) * 0.5 + 0.5;
+      const det = fbm2(noise, u + 7.7, v + 1.3, 3, 10, 0.5, 0.8);
+      let h = 0.5 + (det - 0.5) * 0.02; // open ocean: flat swell
+      if (c0 >= seaLevel) {
+        const e = smoothstep(seaLevel, seaLevel + 0.22, c0);
+        const rg = ridged2(noise, u + 3.1, v + 9.4, 3, 8, 0.5, 1.2);
+        h = 0.56 + e * 0.30 + rg * e * 0.22 + (det - 0.5) * 0.08;
+      }
+      const g = Math.min(255, Math.max(0, 128 + (h - 0.5) * 200));
+      const i = (y * width + x) * 4;
+      d[i] = g; d[i + 1] = g; d[i + 2] = g; d[i + 3] = 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Ocean clouds: domain-warped fbm with swirl, written with an alpha channel.
+function makeOceanClouds(opts = {}) {
+  const { seed = 51, width = 1024, height = 512, coverage = 0.5, swirl = 0.6 } = opts;
+  const { makeNoise2D, fbm2, smoothstep } = PlanetNoisePrelude();
+  const noise = makeNoise2D(seed ^ 0x9c17);
+  const cv = document.createElement('canvas');
+  cv.width = width; cv.height = height;
+  const cx = cv.getContext('2d');
+  const img = cx.createImageData(width, height);
+  const d = img.data;
+  const thr = 0.60 - coverage * 0.22;
+  for (let y = 0; y < height; y++) {
+    const v = (y + 0.5) / height;
+    const lat = Math.abs(v - 0.5) * 2;
+    for (let x = 0; x < width; x++) {
+      const u = (x + 0.5) / width;
+      const wx = u + swirl * 0.4 * fbm2(noise, u + 2.9, v + 8.2, 3, 4, 0.5, 0.6);
+      const wy = v + swirl * 0.3 * fbm2(noise, u - 6.4, v + 3.6, 3, 4, 0.5, 0.6);
+      const cl = fbm2(noise, wx, wy, 5, 5, 0.55, 0.8) * 0.5 + 0.5;
+      const env = 0.55 + 0.45 * Math.cos(lat * Math.PI * 1.5); // ITCZ-ish bands
+      const a = smoothstep(thr, thr + 0.16, cl) * env;
+      const i = (y * width + x) * 4;
+      d[i] = 250; d[i + 1] = 252; d[i + 2] = 255;
+      d[i + 3] = Math.min(1, Math.max(0, a)) * 255;
+    }
+  }
+  cx.putImageData(img, 0, 0);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+// Additive fresnel atmosphere rim shell (BackSide). Adopted by the game.
+function makeAtmosphere(radius, color, intensity = 0.9, power = 3.0) {
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      glowColor: { value: new THREE.Color(color) },
+      intensity: { value: intensity },
+      power: { value: power },
+    },
+    vertexShader: `
+      varying vec3 vN; varying vec3 vP;
+      void main() {
+        vN = normalize(normalMatrix * normal);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        vP = mv.xyz;
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `
+      uniform vec3 glowColor; uniform float intensity; uniform float power;
+      varying vec3 vN; varying vec3 vP;
+      void main() {
+        vec3 V = normalize(-vP);
+        float f = pow(1.0 - abs(dot(normalize(vN), V)), power);
+        gl_FragColor = vec4(glowColor * f * intensity, f * intensity);
+      }`,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  });
+  return new THREE.Mesh(new THREE.SphereGeometry(radius, 48, 32), mat);
+}
+
+/* ===== lab app ===== */
+const grid = document.getElementById('grid');
+const renderer = new THREE.WebGLRenderer({
+  canvas: document.getElementById('gl'),
+  antialias: !new URLSearchParams(location.search).has('noaa'), // ?noaa=1 for swiftshader shots
+});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+
+// shared soft-dot star sprite + star shell geometry
+const dotCv = document.createElement('canvas');
+dotCv.width = dotCv.height = 64;
+{
+  const c = dotCv.getContext('2d');
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.4, 'rgba(255,255,255,0.5)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  c.fillStyle = g; c.fillRect(0, 0, 64, 64);
+}
+const starTex = new THREE.CanvasTexture(dotCv);
+const starGeo = new THREE.BufferGeometry();
+{
+  const pos = new Float32Array(350 * 3);
+  const r = PlanetNoisePrelude().mulberry32(4242);
+  for (let i = 0; i < 350; i++) {
+    const th = r() * Math.PI * 2, ph = Math.acos(2 * r() - 1);
+    const rad = 30 + r() * 30;
+    pos[i * 3] = rad * Math.sin(ph) * Math.cos(th);
+    pos[i * 3 + 1] = rad * Math.cos(ph);
+    pos[i * 3 + 2] = rad * Math.sin(ph) * Math.sin(th);
+  }
+  starGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+}
+const starMat = new THREE.PointsMaterial({
+  size: 0.5, map: starTex, transparent: true, opacity: 0.7,
+  depthWrite: false, color: 0xaebfcc, sizeAttenuation: true,
+});
+
+const PLANETS = [
+  {
+    id: 'gasgiant', name: '01 · GAS GIANT',
+    desc: 'Domain-warped fbm bands, oval spiral storm, polar hood, shimmer detail.',
+    atmo: [0xc9a877, 0.55],
+    opts: { seed: 7, bands: 9, turbulence: 0.55, stormSize: 0.5, hueShift: 0, shimmer: 0.45 },
+    sliders: [
+      ['bands', 'Bands', 4, 16, 1], ['turbulence', 'Turbulence', 0, 1.2, 0.01],
+      ['stormSize', 'Storm size', 0.2, 1, 0.01], ['hueShift', 'Hue shift', -40, 40, 1],
+      ['shimmer', 'Shimmer', 0, 1, 0.01],
+    ],
+    genFns: [makeGasGiantTexture],
+    size: [2048, 1024],
+    mat: (t) => new THREE.MeshStandardMaterial({ map: t, roughness: 0.92, metalness: 0 }),
+  },
+  {
+    id: 'rocky', name: '02 · ROCKY MOON',
+    desc: 'Cratered regolith: albedo + matching bump, basins, seeded crater field.',
+    atmo: [0x8fa3b8, 0.28],
+    opts: { seed: 11, density: 120, size: 1, detail: 0.6, hueShift: 0 },
+    sliders: [
+      ['density', 'Craters', 30, 240, 2], ['size', 'Crater size', 0.5, 2, 0.05],
+      ['detail', 'Regolith', 0, 1, 0.01], ['hueShift', 'Tint', -30, 30, 1],
+    ],
+    genFns: [smoothstepLocal, rockyCraters, drawCraters, makeRockyMoonTexture, makeRockyMoonBump],
+    size: [1024, 512],
+    mat: (alb, bump) => new THREE.MeshStandardMaterial({
+      map: alb, bumpMap: bump, bumpScale: 0.045, roughness: 1, metalness: 0,
+    }),
+  },
+  {
+    id: 'rust', name: '03 · RUST DESERT',
+    desc: 'Broad ochre bands, stretched canyon streaks, spiral storm, relief bump.',
+    atmo: [0xd08a5a, 0.5],
+    opts: { seed: 23, bands: 5, streaks: 0.7, stormSize: 0.45, hueShift: 0 },
+    sliders: [
+      ['bands', 'Bands', 3, 10, 1], ['streaks', 'Canyons', 0, 1, 0.01],
+      ['stormSize', 'Storm size', 0.2, 1, 0.01], ['hueShift', 'Hue shift', -40, 40, 1],
+    ],
+    genFns: [makeRustWorldTexture, makeRustBump],
+    size: [1024, 512],
+    mat: (alb, bump) => new THREE.MeshStandardMaterial({
+      map: alb, bumpMap: bump, bumpScale: 0.05, roughness: 0.96, metalness: 0,
+    }),
+  },
+  {
+    id: 'ice', name: '04 · ICE WORLD',
+    desc: 'Pale mottled shell, branching crack veins as fissures, blue-tinged patches.',
+    atmo: [0xa8c8d8, 0.45],
+    opts: { seed: 37, density: 0.7, thin: 0.6, mottle: 0.5, hueShift: 0 },
+    sliders: [
+      ['density', 'Crack density', 0.2, 1, 0.01], ['thin', 'Thinness', 0, 1, 0.01],
+      ['mottle', 'Mottle', 0, 1, 0.01], ['hueShift', 'Tint', -30, 30, 1],
+    ],
+    genFns: [makeIceWorldTexture, makeIceBump],
+    size: [1024, 512],
+    mat: (alb, bump) => new THREE.MeshPhysicalMaterial({
+      map: alb, bumpMap: bump, bumpScale: 0.04,
+      roughness: 0.32, clearcoat: 0.5, clearcoatRoughness: 0.4, metalness: 0,
+    }),
+  },
+  {
+    id: 'ocean', name: '05 · OCEAN WORLD',
+    desc: 'Thresholded continents, coastal shallows, polar caps, swirling cloud layer.',
+    atmo: [0x7fb4d8, 0.7],
+    opts: { seed: 51, seaLevel: 0.50, coverage: 0.5, swirl: 0.6, hueShift: 0 },
+    sliders: [
+      ['seaLevel', 'Land amount', 0.44, 0.56, 0.005], ['coverage', 'Clouds', 0, 1, 0.01],
+      ['swirl', 'Swirl', 0, 1.2, 0.01], ['hueShift', 'Tint', -30, 30, 1],
+    ],
+    genFns: [makeOceanTexture, makeOceanBump, makeOceanClouds],
+    size: [1024, 512],
+    mat: (alb, bump) => new THREE.MeshStandardMaterial({
+      map: alb, bumpMap: bump, bumpScale: 0.05, roughness: 0.55, metalness: 0,
+    }),
+    cloudMat: (t) => new THREE.MeshLambertMaterial({ map: t, transparent: true, depthWrite: false }),
+  },
+];
+
+let focused = null;
+for (const p of PLANETS) {
+  // scene
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x05080c);
+  scene.add(new THREE.Points(starGeo, starMat));
+  const sun = new THREE.DirectionalLight(0xfff1dd, 3.6);
+  sun.position.set(4, 1.5, 3);
+  scene.add(sun);
+  scene.add(new THREE.AmbientLight(0x3a4a5c, 1.05));
+  const rim = new THREE.DirectionalLight(0x6f8fb8, 0.3);
+  rim.position.set(-4, -1, -3);
+  scene.add(rim);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 200);
+  camera.position.set(0, 0.3, 3.4);
+  camera.lookAt(0, 0, 0);
+  const mesh = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 64, 48),
+    new THREE.MeshStandardMaterial({ color: 0x202830, roughness: 1 })
+  );
+  mesh.rotation.z = 0.1;
+  scene.add(mesh);
+  const atmo = makeAtmosphere(1.045, p.atmo[0], p.atmo[1]);
+  scene.add(atmo);
+  let clouds = null;
+  if (p.id === 'ocean') {
+    clouds = new THREE.Mesh(new THREE.SphereGeometry(1.02, 48, 32), new THREE.MeshLambertMaterial());
+    scene.add(clouds);
+  }
+  p.scene = scene; p.camera = camera; p.mesh = mesh; p.clouds = clouds;
+  p.spin = 0.05 + Math.random() * 0.03;
+
+  // card DOM
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.innerHTML = `
+    <div class="view"></div>
+    <div class="meta">
+      <h2>${p.name}</h2>
+      <p>${p.desc}</p>
+      <span class="hint">CLICK TO TUNE</span>
+    </div>
+    <div class="controls"></div>`;
+  grid.appendChild(card);
+  p.card = card; p.viewEl = card.querySelector('.view');
+  p.controlsEl = card.querySelector('.controls');
+
+  // controls DOM
+  const left = document.createElement('div');
+  left.className = 'col';
+  const seedRow = document.createElement('div');
+  seedRow.className = 'btnrow';
+  const seedIn = document.createElement('input');
+  seedIn.type = 'number'; seedIn.value = p.opts.seed;
+  const reseed = document.createElement('button');
+  reseed.textContent = 'RESEED';
+  seedRow.append(seedIn, reseed);
+  const btnRow = document.createElement('div');
+  btnRow.className = 'btnrow';
+  const regen = document.createElement('button');
+  regen.textContent = 'REGENERATE';
+  const copy = document.createElement('button');
+  copy.textContent = 'COPY GENERATOR CODE';
+  const status = document.createElement('span');
+  status.className = 'status';
+  btnRow.append(regen, copy, status);
+  left.append(seedRow, btnRow);
+  p.controlsEl.appendChild(left);
+
+  const right = document.createElement('div');
+  right.className = 'col';
+  for (const [key, label, min, max, step] of p.sliders) {
+    const row = document.createElement('div');
+    row.className = 'ctl';
+    const lab = document.createElement('label');
+    lab.textContent = label;
+    const inp = document.createElement('input');
+    inp.type = 'range'; inp.min = min; inp.max = max; inp.step = step;
+    inp.value = p.opts[key];
+    const out = document.createElement('output');
+    out.textContent = (+p.opts[key]).toFixed(step < 1 ? 2 : 0);
+    inp.addEventListener('input', () => {
+      p.opts[key] = +inp.value;
+      out.textContent = (+inp.value).toFixed(step < 1 ? 2 : 0);
+      scheduleBake(p);
+    });
+    row.append(lab, inp, out);
+    right.appendChild(row);
+  }
+  p.controlsEl.appendChild(right);
+
+  card.addEventListener('click', (ev) => {
+    if (ev.target.closest('.controls')) return;
+    if (focused === p) { focused = null; card.classList.remove('focused'); return; }
+    if (focused) { focused.card.classList.remove('focused'); focused = null; }
+    focused = p; card.classList.add('focused');
+  });
+  reseed.addEventListener('click', () => {
+    p.opts.seed = Math.floor(Math.random() * 99999);
+    seedIn.value = p.opts.seed;
+    bakePlanet(p);
+  });
+  regen.addEventListener('click', () => bakePlanet(p));
+  copy.addEventListener('click', async () => {
+    const src = [PlanetNoisePrelude.toString(),
+      ...p.genFns.map((f) => f.toString())].join('\n\n');
+    try {
+      await navigator.clipboard.writeText(src);
+      status.textContent = 'COPIED ✓';
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = src; document.body.appendChild(ta);
+      ta.select(); document.execCommand('copy'); ta.remove();
+      status.textContent = 'COPIED (fallback)';
+    }
+    setTimeout(() => { status.textContent = ''; }, 1600);
+  });
+  p.statusEl = status;
+}
+
+// ?focus=<id> opens a planet's tune view (also used for headless shots)
+const focusId = new URLSearchParams(location.search).get('focus');
+if (focusId) {
+  const fp = PLANETS.find((p) => p.id === focusId);
+  if (fp) { focused = fp; fp.card.classList.add('focused'); }
+}
+
+function disposeTextures(p) {
+  const m = p.mesh.material;
+  if (m.map) m.map.dispose();
+  if (m.bumpMap) m.bumpMap.dispose();
+  if (p.clouds && p.clouds.material.map) p.clouds.material.map.dispose();
+}
+function bakePlanet(p) {
+  const t0 = performance.now();
+  const [W, H] = p.size;
+  const o = { ...p.opts, width: W, height: H };
+  disposeTextures(p);
+  if (p.id === 'gasgiant') {
+    p.mesh.material = p.mat(makeGasGiantTexture(o));
+  } else if (p.id === 'rocky') {
+    p.mesh.material = p.mat(makeRockyMoonTexture(o), makeRockyMoonBump(o));
+  } else if (p.id === 'rust') {
+    p.mesh.material = p.mat(makeRustWorldTexture(o), makeRustBump(o));
+  } else if (p.id === 'ice') {
+    p.mesh.material = p.mat(makeIceWorldTexture(o), makeIceBump(o));
+  } else {
+    p.mesh.material = p.mat(makeOceanTexture(o), makeOceanBump(o));
+    p.clouds.material = p.cloudMat(makeOceanClouds(o));
+  }
+  p.bakeMs = performance.now() - t0;
+  console.log('[lab] baked', p.id, Math.round(p.bakeMs) + 'ms');
+  if (focused === p) p.statusEl.textContent = 'BAKED ' + Math.round(p.bakeMs) + 'ms';
+}
+function scheduleBake(p) {
+  clearTimeout(p.timer);
+  p.timer = setTimeout(() => bakePlanet(p), 200);
+}
+
+// scissor/viewport multi-view: one renderer, one rect per card
+function renderViews() {
+  renderer.setScissorTest(true);
+  for (const p of PLANETS) {
+    const r = p.viewEl.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4 || r.bottom < 0 || r.top > innerHeight) continue;
+    const x = r.left, y = innerHeight - r.bottom;
+    renderer.setViewport(x, y, r.width, r.height);
+    renderer.setScissor(x, y, r.width, r.height);
+    p.camera.aspect = r.width / r.height;
+    p.camera.updateProjectionMatrix();
+    renderer.render(p.scene, p.camera);
+  }
+  renderer.setScissorTest(false);
+}
+
+const clock = new THREE.Clock();
+function tick() {
+  requestAnimationFrame(tick);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  for (const p of PLANETS) {
+    p.mesh.rotation.y += p.spin * dt;
+    if (p.clouds) p.clouds.rotation.y += p.spin * 1.35 * dt;
+  }
+  renderViews();
+}
+
+// boot: bake all five synchronously inside module evaluation so the load
+// event (and any headless capture) only fires once every texture exists
+const boot = document.getElementById('boot');
+for (let i = 0; i < PLANETS.length; i++) bakePlanet(PLANETS[i]);
+boot.classList.add('gone');
+
+// ?dump=1 — flatten every baked texture canvas into the DOM for inspection
+if (new URLSearchParams(location.search).has('dump')) {
+  const row = document.createElement('div');
+  row.style.cssText = 'position:fixed;inset:0;z-index:9;background:#101418;' +
+    'display:flex;flex-wrap:wrap;gap:8px;padding:8px;overflow:auto;';
+  for (const p of PLANETS) {
+    const src = p.mesh.material.map.image;
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 256;
+    c.style.cssText = 'border:1px solid #333;';
+    const cc = c.getContext('2d');
+    cc.drawImage(src, 0, 0, 512, 256);
+    const lab = document.createElement('div');
+    lab.style.cssText = 'color:#bcd8d2;font-size:10px;';
+    lab.textContent = p.id;
+    const wrap = document.createElement('div');
+    wrap.append(lab, c);
+    row.appendChild(wrap);
+    if (p.clouds && p.clouds.material.map) {
+      const c2 = document.createElement('canvas');
+      c2.width = 512; c2.height = 256;
+      c2.style.cssText = 'border:1px solid #333;background:#000;';
+      c2.getContext('2d').drawImage(p.clouds.material.map.image, 0, 0, 512, 256);
+      const w2 = document.createElement('div');
+      w2.append(lab.cloneNode(), c2);
+      row.appendChild(w2);
+    }
+  }
+  document.body.appendChild(row);
+} else {
+  tick();
+}
+</script>
+</body>
+</html>
